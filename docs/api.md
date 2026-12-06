@@ -97,7 +97,7 @@ Response `200`:
 
 ### `POST /api/devices/{id}/heartbeat`
 
-Auth required. The token must belong to `{id}`. Updates `last_seen`. Call this about every **25 seconds** and when the page becomes visible.
+Auth required. The token must belong to `{id}`. Updates `last_seen`. Call this about every **25 seconds** while the app is open and visible — on the contacts list as well as on a call — and again when the page becomes visible. `last_seen` is per device, so one heartbeat updates presence in every room that person belongs to.
 
 `200`:
 
@@ -134,6 +134,7 @@ Auth is optional. When a token is present, that user is the `creator`. When it i
   "id": "ab12cd34ef567890",
   "code": "ab12cd34ef567890",
   "name": "Kitchen",
+  "creator_name": "Mostafa",
   "url": "/c/ab12cd34ef567890",
   "link": "/c/ab12cd34ef567890",
   "galene_group": "call-ab12cd34ef567890",
@@ -142,7 +143,9 @@ Auth is optional. When a token is present, that user is the `creator`. When it i
 }
 ```
 
-`name` is `null` when unset. `url` and `link` are the same path. The shareable page is `/c/{code}` (`Room` in the current frontend).
+`name` is `null` when unset. It is an optional label, not a person's name. `creator_name` is the creator's display name, copied from the newest non-empty device name of the member with role `creator`. It is `null` when that person has no device name yet. The two fields are independent: renaming `name` does not change `creator_name`, and updating a display name (device registration) does not change `name`.
+
+Clients show the other person's name. The person who opens a link uses `creator_name` (or `peer.name` once both have joined). The creator uses `peer.name` after the other person has registered. `url` and `link` are the same path. The shareable page is `/c/{code}` (`Room` in the current frontend).
 
 Creating a room writes `GALENE_GROUPS_DIR/{galene_group}.json`. See [Galene group permissions](#galene-group-permissions).
 
@@ -173,6 +176,7 @@ Auth required. Lists every room the current user belongs to, newest activity fir
   {
     "id": "ab12cd34ef567890",
     "name": "Kitchen",
+    "creator_name": "Mostafa",
     "url": "/c/ab12cd34ef567890",
     "role": "creator",
     "last_activity": "2026-12-06T12:00:00Z",
@@ -186,7 +190,9 @@ Auth required. Lists every room the current user belongs to, newest activity fir
 ]
 ```
 
-`role` is `creator` or `joined`.
+`role` is `creator` or `joined`. `creator_name` is the same field as on the room object: the creator's display name, not the room label.
+
+`peer.name` is the other person's display name (their newest device name). `peer` is present only for a 1-to-1 room, so each side's contact title should prefer `peer.name`, then `creator_name` for someone who joined, and a neutral placeholder for the creator until the other person exists. A room `name` is not that title.
 
 `peer` is the other member when the room has exactly one other user. It is `null` when there is nobody else, or when there are two or more other users (a group). `peer.status` uses the same rules as the devices list below, for **this room only**. `call_id` is present only when `status` is `in_call`. `last_seen` is the newest of that user's devices, or `null`.
 

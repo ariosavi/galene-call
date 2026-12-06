@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -70,7 +71,7 @@ func (a *App) createRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusCreated, rm.view())
+	writeJSON(w, http.StatusCreated, a.presentRoom(*rm))
 }
 
 func (a *App) deleteRoom(id string) {
@@ -98,7 +99,7 @@ func (a *App) getRoom(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, rm.view())
+	writeJSON(w, http.StatusOK, a.presentRoom(*rm))
 }
 
 func (a *App) patchRoom(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +153,13 @@ func (a *App) patchRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, updated.view())
+	writeJSON(w, http.StatusOK, a.presentRoom(*updated))
 }
 
 type roomListItem struct {
 	ID           string        `json:"id"`
 	Name         *string       `json:"name"`
+	CreatorName  *string       `json:"creator_name"`
 	URL          string        `json:"url"`
 	Role         string        `json:"role"`
 	LastActivity string        `json:"last_activity"`
@@ -254,7 +256,79 @@ func (a *App) roomsForUser(userID string) ([]roomListItem, error) {
 		}
 		items[i].Peer = peer
 	}
+	names, err := a.creatorNamesByRoom(ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].CreatorName = namePtr(names[items[i].ID])
+	}
 	return items, nil
+}
+
+func namePtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	v := s
+	return &v
+}
+
+// presentRoom adds the creator's display name. `name` stays the optional
+// room label; clients must not treat that label as the other person's name.
+func (a *App) presentRoom(rm room) roomView {
+	view := rm.view()
+	names, err := a.creatorNamesByRoom([]string{rm.ID})
+	if err != nil {
+		log.Printf("creator name: %v", err)
+		return view
+	}
+	view.CreatorName = namePtr(names[rm.ID])
+	return view
+}
+
+// creatorNamesByRoom is the newest non-empty device name of each room's creator.
+func (a *App) creatorNamesByRoom(roomIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(roomIDs) == 0 {
+		return out, nil
+	}
+	q := `
+		SELECT rm.room_id, COALESCE(d.name, ''), COALESCE(d.last_seen, ''), COALESCE(d.created_at, '')
+		FROM room_members rm
+		JOIN devices d ON d.user_id = rm.user_id
+		WHERE rm.role = ? AND rm.room_id IN (` + placeholders(len(roomIDs)) + `)`
+	args := make([]any, 0, 1+len(roomIDs))
+	args = append(args, roleCreator)
+	for _, id := range roomIDs {
+		args = append(args, id)
+	}
+	rows, err := a.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	bestAt := map[string]string{}
+	for rows.Next() {
+		var roomID, name, seen, created string
+		if err := rows.Scan(&roomID, &name, &seen, &created); err != nil {
+			return nil, err
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		at := seen
+		if at == "" {
+			at = created
+		}
+		if prev, ok := bestAt[roomID]; ok && at <= prev {
+			continue
+		}
+		bestAt[roomID] = at
+		out[roomID] = name
+	}
+	return out, rows.Err()
 }
 
 type peerAgg struct {

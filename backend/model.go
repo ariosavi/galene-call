@@ -75,6 +75,7 @@ type roomView struct {
 	ID               string  `json:"id"`
 	Code             string  `json:"code"`
 	Name             *string `json:"name"`
+	CreatorName      *string `json:"creator_name"`
 	URL              string  `json:"url"`
 	Link             string  `json:"link"`
 	GaleneGroup      string  `json:"galene_group"`
