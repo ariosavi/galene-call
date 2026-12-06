@@ -148,13 +148,16 @@ export default function Room() {
 
   async function startMedia() {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      })
       localStreamRef.current = stream
       if (localVideoRef.current) localVideoRef.current.srcObject = stream
       await connectToGalene(stream)
     } catch (e) {
       console.error(e)
-      alert('Could not access camera/microphone or connect to media')
+      alert('Could not access camera/microphone')
     }
   }
 
@@ -165,7 +168,6 @@ export default function Room() {
     }
     const group = room.galeneGroup
 
-    // Force WebSocket through the reverse proxy at /galene/ws
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const endpoint = `${wsProto}//${window.location.host}/galene/ws`
 
@@ -173,35 +175,40 @@ export default function Room() {
     scRef.current = sc
 
     sc.onconnected = () => {
-      console.log('Galene connected, joining group', group)
+      console.log('Galene connected, joining', group)
       sc.join(group, 'join', 'user-' + (deviceId || 'anon').slice(0, 8), '')
     }
 
     sc.onjoined = (kind: string) => {
-      console.log('Joined Galene group, kind:', kind)
+      console.log('onjoined', kind)
       if (kind === 'join') {
         sc.request({ '': ['audio', 'video'] })
         const up = sc.newUpStream()
         up.label = 'camera'
         stream.getTracks().forEach(track => {
-          up.pc.addTrack(track, stream)
+          try {
+            up.pc.addTrack(track, stream)
+          } catch (err) {
+            console.error('addTrack failed', err)
+          }
         })
       }
     }
 
     sc.ondownstream = (streamObj: any) => {
-      console.log('Downstream stream received')
+      console.log('ondownstream')
       streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
+        console.log('ondowntrack received')
         if (remoteVideoRef.current && remoteStream) {
           remoteVideoRef.current.srcObject = remoteStream
         }
       }
     }
 
-    sc.onclose = () => console.log('Galene connection closed')
+    sc.onclose = () => console.log('Galene closed')
     sc.onerror = (err: any) => console.error('Galene error', err)
 
-    console.log('Connecting to Galene endpoint:', endpoint)
+    console.log('Connecting to', endpoint)
     sc.connect(endpoint)
   }
 
@@ -256,26 +263,26 @@ export default function Room() {
     <div className="container">
       <h1>Room {code}</h1>
       <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
-      <p style={{ fontSize: '0.8rem', color: '#888' }}>Device: {deviceId || 'registering...'}</p>
+      <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Device: {deviceId || 'registering...'}</p>
 
       {callStatus === 'idle' && (
-        <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.2rem', padding: '1rem 2rem' }}>
+        <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.3rem', padding: '1rem 2.5rem', marginTop: '1rem' }}>
           Call
         </button>
       )}
 
       {callStatus === 'calling' && (
         <div>
-          <p style={{ fontSize: '1.3rem' }}>Calling…</p>
+          <p className="status-text calling">Calling…</p>
           <button className="danger" onClick={endCall}>Cancel</button>
         </div>
       )}
 
       {callStatus === 'incoming' && (
         <div>
-          <p style={{ fontSize: '1.3rem', color: '#22c55e' }}>Incoming call</p>
-          <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '1rem' }}>
-            <button onClick={acceptIncoming} style={{ background: '#22c55e' }}>Accept</button>
+          <p className="status-text incoming">Incoming Call</p>
+          <div className="controls">
+            <button className="success" onClick={acceptIncoming}>Accept</button>
             <button className="danger" onClick={rejectIncoming}>Reject</button>
           </div>
         </div>
@@ -283,17 +290,17 @@ export default function Room() {
 
       {callStatus === 'active' && (
         <div>
-          <div className="video-container" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-            <div>
-              <p style={{ fontSize: '0.8rem', margin: '0 0 0.25rem' }}>You</p>
-              <video ref={localVideoRef} autoPlay muted playsInline style={{ width: '320px', maxWidth: '100%', background: '#000', borderRadius: '8px' }} />
+          <div className="video-grid">
+            <div className="video-box">
+              <video ref={localVideoRef} autoPlay muted playsInline />
+              <span className="video-label">You</span>
             </div>
-            <div>
-              <p style={{ fontSize: '0.8rem', margin: '0 0 0.25rem' }}>Remote</p>
-              <video ref={remoteVideoRef} autoPlay playsInline style={{ width: '320px', maxWidth: '100%', background: '#000', borderRadius: '8px' }} />
+            <div className="video-box">
+              <video ref={remoteVideoRef} autoPlay playsInline />
+              <span className="video-label">Remote</span>
             </div>
           </div>
-          <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+          <div className="controls">
             <button className="secondary" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
             <button className="secondary" onClick={toggleCamera}>{cameraOn ? 'Camera Off' : 'Camera On'}</button>
             <button className="danger" onClick={endCall}>End Call</button>
