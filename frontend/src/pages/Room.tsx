@@ -87,19 +87,17 @@ export default function Room() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
       localStreamRef.current = stream
       if (localVideoRef.current) localVideoRef.current.srcObject = stream
-      // Galene connection point
-      connectToGalene(stream)
+      connectToGalene()
     } catch (e) {
       alert('Could not access camera/microphone')
     }
   }
 
-  function connectToGalene(stream: MediaStream) {
+  function connectToGalene() {
     // Production: load Galene protocol.js and join the group
     // See https://galene.org/galene-client.html
     console.log('Connecting to Galene group:', room?.galeneGroup, 'at', GALENE_BASE)
     // Placeholder for full protocol.js integration
-    // In a real deployment, copy protocol.js from Galene and use ServerConnection
   }
 
   function toggleMute() {
@@ -121,7 +119,6 @@ export default function Room() {
     setCallId('')
   }
 
-  // Listen for incoming push via service worker message
   useEffect(() => {
     const handler = (e: MessageEvent) => {
       if (e.data?.type === 'incoming-call') {
