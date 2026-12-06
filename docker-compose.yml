@@ -1,6 +1,19 @@
 version: "3.8"
 
 services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    depends_on:
+      - frontend
+
   galene:
     build:
       context: ./galene
@@ -30,8 +43,8 @@ services:
       dockerfile: Dockerfile
       args:
         - VITE_GALENE_URL=http://localhost:8443
-    ports:
-      - "80:80"
+    expose:
+      - "80"
     restart: unless-stopped
     depends_on:
       - backend
@@ -39,3 +52,5 @@ services:
 volumes:
   galene-data:
   backend-data:
+  caddy_data:
+  caddy_config:
