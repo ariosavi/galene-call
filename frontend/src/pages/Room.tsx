@@ -226,38 +226,23 @@ export default function Room() {
 
     const group = room.galeneGroup
 
-    // Official way: fetch group .status to get the correct WebSocket endpoint
-    let endpoint: string
+    // Always use same-origin proxy for WebSocket. Ignore any localhost / internal
+    // endpoint that Galene may advertise in .status when proxyURL is misconfigured.
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const endpoint = `${wsProto}//${window.location.host}/galene/ws`
+    console.log('Connecting to Galene endpoint:', endpoint)
+
+    // Optional: try to fetch status for debugging only (do not use its endpoint)
     try {
       const statusUrl = `/galene/group/${group}/.status`
-      console.log('Fetching Galene status from', statusUrl)
       const statusRes = await fetch(statusUrl)
-      if (!statusRes.ok) {
-        throw new Error(`Status ${statusRes.status}: ${statusRes.statusText}`)
-      }
-      const status = await statusRes.json()
-      endpoint = status.endpoint
-      console.log('Galene status endpoint:', endpoint)
-
-      // If endpoint is relative or points to internal host, rewrite through our proxy
-      if (endpoint.startsWith('ws://') || endpoint.startsWith('wss://')) {
-        try {
-          const u = new URL(endpoint)
-          // Force through same origin proxy
-          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-          endpoint = `${wsProto}//${window.location.host}/galene${u.pathname}${u.search}`
-        } catch {}
-      } else if (endpoint.startsWith('/')) {
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-        endpoint = `${wsProto}//${window.location.host}/galene${endpoint}`
+      if (statusRes.ok) {
+        const status = await statusRes.json()
+        console.log('Galene group status (for info):', status)
       }
     } catch (e) {
-      console.warn('Could not fetch .status, falling back to /galene/ws', e)
-      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      endpoint = `${wsProto}//${window.location.host}/galene/ws`
+      console.warn('Could not fetch group status (non-fatal):', e)
     }
-
-    console.log('Connecting to Galene endpoint:', endpoint)
 
     const sc = new window.ServerConnection()
     scRef.current = sc
@@ -265,7 +250,6 @@ export default function Room() {
     sc.onconnected = () => {
       console.log('Galene WebSocket connected, joining group', group)
       const username = 'user-' + (deviceId || 'anon').slice(0, 8)
-      // password empty string for wildcard groups
       sc.join(group, username, '')
     }
 
@@ -276,10 +260,8 @@ export default function Room() {
         return
       }
       if (kind === 'join' || kind === 'change') {
-        // Request remote audio + video
         sc.request({ '': ['audio', 'video'] })
 
-        // Check present permission (can be array or object depending on version)
         const hasPresent =
           Array.isArray(perms)
             ? perms.includes('present')
@@ -289,7 +271,6 @@ export default function Room() {
           console.warn('No present permission, still trying to publish')
         }
 
-        // Publish local stream
         try {
           const up = sc.newUpStream()
           up.label = 'camera'
