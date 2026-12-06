@@ -15,8 +15,8 @@ WORKDIR /app
 
 COPY --from=builder /galene /app/galene
 COPY --from=builder /src/static /app/static
+COPY config.json /app/data/config.json
 
-# Create required directories
 RUN mkdir -p /app/groups /app/data
 
 EXPOSE 8443
