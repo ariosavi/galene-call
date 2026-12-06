@@ -12,6 +12,51 @@ Build a 1-to-1 audio/video calling system as a web app / PWA with the ability fo
 - The second user receives a Web Push notification and can Accept or Reject
 - After Accept, both parties join the same fixed Galene room and media connects
 
+## Getting Started
+
+### Prerequisites
+- Go 1.22+
+- Node.js 18+
+- A running Galene server (see https://galene.org)
+
+### 1. Backend
+```bash
+cd backend
+go mod tidy
+go run main.go
+```
+Backend listens on `:8080`. VAPID keys are auto-generated on first run (set `VAPID_PUBLIC` and `VAPID_PRIVATE` for production).
+
+### 2. Frontend
+```bash
+cd frontend
+cp .env.example .env   # optional, set VITE_GALENE_URL
+npm install
+npm run dev
+```
+Frontend runs on `http://localhost:5173` and proxies `/api` to the backend.
+
+### 3. Galene
+Start Galene and ensure groups named `call-<code>` exist (or configure auto-subgroups). The frontend connects to the URL in `VITE_GALENE_URL` (default `https://localhost:8443`).
+
+For full media integration, copy `static/protocol.js` from a Galene checkout into `frontend/public/protocol.js` and complete the `connectToGalene` function in `frontend/src/pages/Room.tsx` following the official client guide: https://galene.org/galene-client.html
+
+### Docker Compose (optional)
+```bash
+docker compose up --build
+```
+
+## How to Use (Phase 1)
+
+1. Open the app and click **Create Call Room**.
+2. Share the generated link (`/c/<code>`) with the other person (once).
+3. Both users open the link and allow notifications + camera/microphone.
+4. One user clicks **Call**.
+5. The other receives a Web Push notification (even if the app is closed) and can **Accept** or **Reject**.
+6. On Accept, both join the Galene room and media connects.
+7. Use Mute / Camera / End Call controls during the call.
+8. Unanswered calls become **Missed** after 45 seconds.
+
 ## How It Works (Phase 1)
 
 ### System Architecture
@@ -255,16 +300,6 @@ The following must not enter Phase 1 unless started separately:
 4. Room links are fixed, not one-time links per call.
 5. Real ringing comes only via Web Push, not via Galene chat.
 6. Version 1 focuses on stability of the 1-to-1 call path.
-
-## Expected Starting Point
-
-Development starts with **Phase 1**:
-- Scaffold React PWA frontend
-- Scaffold Go + SQLite backend
-- Connect to Galene for media
-- Fixed room link creation
-- Full Call + Push + Accept/Reject flow
-- Real audio/video call between two people
 
 ---
 
