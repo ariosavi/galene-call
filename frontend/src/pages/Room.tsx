@@ -42,7 +42,6 @@ export default function Room() {
     }
   }, [code])
 
-  // Poll for incoming calls (fallback when push doesn't arrive)
   useEffect(() => {
     if (!room?.id || !deviceId || callStatus !== 'idle') return
     const iv = setInterval(async () => {
@@ -104,7 +103,6 @@ export default function Room() {
       }
     } catch (e) {
       console.warn('Device registration failed', e)
-      // Still set a temporary ID so the UI works
       if (!storedId) {
         storedId = 'local-' + Date.now()
         localStorage.setItem(storageKey, storedId)
@@ -172,6 +170,17 @@ export default function Room() {
       return
     }
     const status = await statusRes.json()
+
+    // Rewrite endpoint to go through the same-origin proxy
+    let endpoint = status.endpoint || ''
+    try {
+      const u = new URL(endpoint, window.location.origin)
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      endpoint = `${wsProto}//${window.location.host}/galene${u.pathname}${u.search}`
+    } catch (e) {
+      console.warn('Could not rewrite endpoint, using as-is', e)
+    }
+
     const sc = new window.ServerConnection()
     scRef.current = sc
 
@@ -180,23 +189,27 @@ export default function Room() {
     }
 
     sc.onjoined = () => {
+      sc.request({ '': ['audio', 'video'] })
       const up = sc.newUpStream()
+      up.label = 'camera'
       stream.getTracks().forEach(track => {
         up.pc.addTrack(track, stream)
       })
-      sc.request({ '': ['audio', 'video'] })
     }
 
     sc.ondownstream = (streamObj: any) => {
       streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
-        if (remoteVideoRef.current) {
+        if (remoteVideoRef.current && remoteStream) {
           remoteVideoRef.current.srcObject = remoteStream
         }
       }
     }
 
     sc.onclose = () => console.log('Galene connection closed')
-    sc.connect(status.endpoint)
+    sc.onerror = (err: any) => console.error('Galene error', err)
+
+    console.log('Connecting to Galene endpoint:', endpoint)
+    sc.connect(endpoint)
   }
 
   function toggleMute() {
@@ -252,30 +265,42 @@ export default function Room() {
       <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
       <p style={{ fontSize: '0.8rem', color: '#888' }}>Device: {deviceId || 'registering...'}</p>
 
-      {callStatus === 'idle' && <button onClick={startCall} disabled={!deviceId}>Call</button>}
+      {callStatus === 'idle' && (
+        <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.2rem', padding: '1rem 2rem' }}>
+          Call
+        </button>
+      )}
 
       {callStatus === 'calling' && (
         <div>
-          <p>Calling…</p>
+          <p style={{ fontSize: '1.3rem' }}>Calling…</p>
           <button className="danger" onClick={endCall}>Cancel</button>
         </div>
       )}
 
       {callStatus === 'incoming' && (
         <div>
-          <p>Incoming call</p>
-          <button onClick={acceptIncoming}>Accept</button>
-          <button className="danger" onClick={rejectIncoming}>Reject</button>
+          <p style={{ fontSize: '1.3rem', color: '#22c55e' }}>Incoming call</p>
+          <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '1rem' }}>
+            <button onClick={acceptIncoming} style={{ background: '#22c55e' }}>Accept</button>
+            <button className="danger" onClick={rejectIncoming}>Reject</button>
+          </div>
         </div>
       )}
 
       {callStatus === 'active' && (
         <div>
-          <div className="video-container">
-            <video ref={localVideoRef} autoPlay muted playsInline />
-            <video ref={remoteVideoRef} autoPlay playsInline />
+          <div className="video-container" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <div>
+              <p style={{ fontSize: '0.8rem', margin: '0 0 0.25rem' }}>You</p>
+              <video ref={localVideoRef} autoPlay muted playsInline style={{ width: '320px', maxWidth: '100%', background: '#000', borderRadius: '8px' }} />
+            </div>
+            <div>
+              <p style={{ fontSize: '0.8rem', margin: '0 0 0.25rem' }}>Remote</p>
+              <video ref={remoteVideoRef} autoPlay playsInline style={{ width: '320px', maxWidth: '100%', background: '#000', borderRadius: '8px' }} />
+            </div>
           </div>
-          <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+          <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
             <button className="secondary" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
             <button className="secondary" onClick={toggleCamera}>{cameraOn ? 'Camera Off' : 'Camera On'}</button>
             <button className="danger" onClick={endCall}>End Call</button>
