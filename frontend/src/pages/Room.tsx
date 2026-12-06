@@ -3,6 +3,12 @@ import { useParams } from 'react-router-dom'
 
 const GALENE_BASE = import.meta.env.VITE_GALENE_URL || 'https://localhost:8443'
 
+declare global {
+  interface Window {
+    ServerConnection: any
+  }
+}
+
 export default function Room() {
   const { code } = useParams()
   const [room, setRoom] = useState<any>(null)
@@ -14,6 +20,7 @@ export default function Room() {
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
+  const scRef = useRef<any>(null)
 
   useEffect(() => {
     if (!code) return
@@ -22,21 +29,23 @@ export default function Room() {
       .then(setRoom)
       .catch(() => alert('Room not found'))
     registerDevice()
+    // Load Galene protocol
+    const script = document.createElement('script')
+    script.src = '/protocol.js'
+    script.async = true
+    document.body.appendChild(script)
+    return () => {
+      document.body.removeChild(script)
+    }
   }, [code])
 
   const registerDevice = useCallback(async () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-      console.warn('Push not supported')
-      return
-    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
     try {
       const reg = await navigator.serviceWorker.ready
       const vapidRes = await fetch('/api/vapid-public')
       const { publicKey } = await vapidRes.json()
-      if (!publicKey) {
-        console.warn('No VAPID public key')
-        return
-      }
+      if (!publicKey) return
       let sub = await reg.pushManager.getSubscription()
       if (!sub) {
         sub = await reg.pushManager.subscribe({
@@ -55,7 +64,6 @@ export default function Room() {
       })
       const data = await res.json()
       setDeviceId(data.deviceId)
-      console.log('Device registered', data.deviceId)
     } catch (e) {
       console.warn('Push registration failed', e)
     }
@@ -63,7 +71,7 @@ export default function Room() {
 
   async function startCall() {
     if (!deviceId || !room) {
-      alert('Device not registered yet. Refresh the page.')
+      alert('Device not registered. Refresh the page.')
       return
     }
     const res = await fetch('/api/calls', {
@@ -101,14 +109,41 @@ export default function Room() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
       localStreamRef.current = stream
       if (localVideoRef.current) localVideoRef.current.srcObject = stream
-      connectToGalene()
+      await connectToGalene(stream)
     } catch (e) {
-      alert('Could not access camera/microphone')
+      console.error(e)
+      alert('Could not access camera/microphone or connect to media')
     }
   }
 
-  function connectToGalene() {
-    console.log('Connecting to Galene group:', room?.galeneGroup, 'at', GALENE_BASE)
+  async function connectToGalene(stream: MediaStream) {
+    if (!window.ServerConnection || !room) {
+      console.error('Galene protocol not loaded')
+      return
+    }
+    const group = room.galeneGroup
+    const statusRes = await fetch(`${GALENE_BASE}/group/${group}/.status`)
+    if (!statusRes.ok) {
+      console.error('Could not get Galene group status')
+      return
+    }
+    const status = await statusRes.json()
+    const sc = new window.ServerConnection()
+    scRef.current = sc
+    sc.onconnected = () => {
+      sc.join(group, 'join', 'user-' + deviceId.slice(0, 6), '')
+    }
+    sc.onjoined = () => {
+      sc.newUpStream(stream)
+      sc.request('everything')
+    }
+    sc.ondownstream = (streamObj: any) => {
+      if (remoteVideoRef.current && streamObj.stream) {
+        remoteVideoRef.current.srcObject = streamObj.stream
+      }
+    }
+    sc.onclose = () => console.log('Galene connection closed')
+    sc.connect(status.endpoint)
   }
 
   function toggleMute() {
@@ -126,13 +161,13 @@ export default function Room() {
   function endCall() {
     if (callId) fetch(`/api/calls/${callId}/cancel`, { method: 'POST' })
     localStreamRef.current?.getTracks().forEach(t => t.stop())
+    scRef.current?.close()
     setCallStatus('idle')
     setCallId('')
   }
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
-      console.log('SW message', e.data)
       if (e.data?.type === 'incoming-call') {
         setCallId(e.data.callId)
         setCallStatus('incoming')
