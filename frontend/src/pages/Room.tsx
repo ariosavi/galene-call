@@ -1,8 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 
-const GALENE_BASE = import.meta.env.VITE_GALENE_URL || 'https://localhost:8443'
-
 declare global {
   interface Window {
     ServerConnection: any
@@ -29,13 +27,13 @@ export default function Room() {
       .then(setRoom)
       .catch(() => alert('Room not found'))
     registerDevice()
-    // Load Galene protocol
+
     const script = document.createElement('script')
     script.src = '/protocol.js'
     script.async = true
     document.body.appendChild(script)
     return () => {
-      document.body.removeChild(script)
+      if (script.parentNode) script.parentNode.removeChild(script)
     }
   }, [code])
 
@@ -122,40 +120,52 @@ export default function Room() {
       return
     }
     const group = room.galeneGroup
-    const statusRes = await fetch(`${GALENE_BASE}/group/${group}/.status`)
+    // Use proxied path so it works on the same origin
+    const statusRes = await fetch(`/galene/group/${group}/.status`)
     if (!statusRes.ok) {
-      console.error('Could not get Galene group status')
+      console.error('Could not get Galene group status', statusRes.status)
       return
     }
     const status = await statusRes.json()
     const sc = new window.ServerConnection()
     scRef.current = sc
+
     sc.onconnected = () => {
-      sc.join(group, 'join', 'user-' + deviceId.slice(0, 6), '')
+      sc.join(group, 'join', 'user-' + (deviceId || 'anon').slice(0, 8), '')
     }
+
     sc.onjoined = () => {
-      sc.newUpStream(stream)
-      sc.request('everything')
+      const up = sc.newUpStream()
+      stream.getTracks().forEach(track => {
+        up.pc.addTrack(track, stream)
+      })
+      sc.request({ '': ['audio', 'video'] })
     }
+
     sc.ondownstream = (streamObj: any) => {
-      if (remoteVideoRef.current && streamObj.stream) {
-        remoteVideoRef.current.srcObject = streamObj.stream
+      streamObj.ondowntrack = (track: MediaStreamTrack, remoteStream: MediaStream) => {
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream
+        }
       }
     }
+
     sc.onclose = () => console.log('Galene connection closed')
     sc.connect(status.endpoint)
   }
 
   function toggleMute() {
     const tracks = localStreamRef.current?.getAudioTracks() || []
-    tracks.forEach(t => (t.enabled = muted))
-    setMuted(!muted)
+    const next = !muted
+    tracks.forEach(t => (t.enabled = !next))
+    setMuted(next)
   }
 
   function toggleCamera() {
     const tracks = localStreamRef.current?.getVideoTracks() || []
-    tracks.forEach(t => (t.enabled = !cameraOn))
-    setCameraOn(!cameraOn)
+    const next = !cameraOn
+    tracks.forEach(t => (t.enabled = next))
+    setCameraOn(next)
   }
 
   function endCall() {
