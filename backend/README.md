@@ -12,10 +12,14 @@ go run main.go
 - `VAPID_PUBLIC` / `VAPID_PRIVATE` — required for production (auto-generated if unset)
 - `PORT` — listen port (default 8080)
 - `DATA_DIR` — SQLite directory (default `/app/data`)
-- `GALENE_GROUPS_DIR` — where room creation writes `call-<code>.json` (default `/galene-groups`)
+- `GALENE_GROUPS_DIR` — where room creation writes `call-<code>.json` (default `/galene-groups`). Must be the directory Galene reads.
+- `TURN_URLS` — comma-separated STUN/TURN URLs for `GET /api/ice-servers`. Unset returns `[]` and the browser keeps Galene's ICE list.
+- `TURN_SECRET` — coturn `use-auth-secret`. Mints a 24-hour username and HMAC-SHA1 password.
+- `TURN_USERNAME` / `TURN_CREDENTIAL` — static TURN password when `TURN_SECRET` is unset.
 
 ## Endpoints
 - `GET /api/vapid-public`
+- `GET /api/ice-servers` — `RTCIceServer[]` (`urls`, optional `username` and `credential`). `[]` when TURN is not configured. See `docs/media.md`.
 - `POST /api/rooms`
 - `GET /api/rooms/{code}`
 - `GET /api/rooms/{code}/presence?deviceId=` — other devices in the room

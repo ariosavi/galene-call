@@ -38,6 +38,8 @@ export interface GaleneConnection {
   request(what: Record<string, string[]>): void
   newUpStream(localId?: string): GaleneStream
   close(): void
+  rtcConfiguration: RTCConfiguration | null
+  onpeerconnection: (() => RTCConfiguration | null) | null
   onconnected: (() => void) | null
   onclose: ((code: number, reason: string) => void) | null
   onerror: ((error: unknown) => void) | null
@@ -112,6 +114,47 @@ export function galeneWebSocketURL(): string {
   return `${scheme}//${window.location.host}/galene/ws`
 }
 
+/**
+ * TURN/STUN servers from GET /api/ice-servers.
+ * The body is either an array of RTCIceServer or `{ iceServers: [...] }`.
+ * Missing endpoint, non-JSON, and an empty list all mean "use whatever
+ * Galene put in the joined message".
+ */
+export function parseIceServers(body: unknown): RTCIceServer[] {
+  const list = Array.isArray(body)
+    ? body
+    : isRecord(body) && Array.isArray(body.iceServers)
+      ? body.iceServers
+      : []
+  const servers: RTCIceServer[] = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    const urls = item.urls
+    if (typeof urls !== 'string' && !Array.isArray(urls)) continue
+    if (typeof urls === 'string' && urls === '') continue
+    if (Array.isArray(urls) && urls.some((url) => typeof url !== 'string')) continue
+    const server: RTCIceServer = { urls: urls as string | string[] }
+    if (typeof item.username === 'string' && item.username) server.username = item.username
+    if (typeof item.credential === 'string' && item.credential) server.credential = item.credential
+    servers.push(server)
+  }
+  return servers
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+async function fetchApiIceServers(): Promise<RTCIceServer[]> {
+  try {
+    const res = await fetch('/api/ice-servers')
+    if (!res.ok) return []
+    return parseIceServers(await res.json())
+  } catch {
+    return []
+  }
+}
+
 export function galeneUsername(deviceId: string): string {
   const clean = deviceId.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
   return `u${clean || 'guest'}`
@@ -134,12 +177,19 @@ export async function connectGalene(options: {
   if (!Ctor) throw new Error('Galene client failed to load')
 
   const statusURL = `/galene/group/${encodeURIComponent(options.group)}/.status`
-  let statusOk = false
-  try {
-    const res = await fetch(statusURL)
-    statusOk = res.ok
-  } catch {
-    statusOk = false
+  const [statusRes, apiServers] = await Promise.all([
+    fetch(statusURL).then(
+      (res) => res.ok,
+      () => false,
+    ),
+    fetchApiIceServers(),
+  ])
+  const statusOk = statusRes
+  if (apiServers.length > 0) {
+    console.log(
+      'ICE servers from /api/ice-servers',
+      apiServers.map((server) => server.urls),
+    )
   }
   if (!statusOk) {
     throw new Error(
@@ -155,6 +205,18 @@ export async function connectGalene(options: {
   let settled = false
 
   const endpoint = galeneWebSocketURL()
+  // null keeps Galene's rtcConfiguration from the joined message (built-in
+  // TURN or data/ice-servers.json). A non-empty /api/ice-servers list is
+  // tried first, then Galene's own servers.
+  sc.onpeerconnection = () => {
+    if (apiServers.length === 0) return null
+    const galene = sc.rtcConfiguration
+    const galeneServers = galene?.iceServers ?? []
+    return {
+      ...(galene ?? {}),
+      iceServers: [...apiServers, ...galeneServers],
+    }
+  }
 
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => {

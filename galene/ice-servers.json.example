@@ -1,0 +1,10 @@
+[
+  {
+    "urls": [
+      "turn:turn.example.org:443",
+      "turn:turn.example.org:443?transport=tcp"
+    ],
+    "username": "galene",
+    "credential": "replace-me"
+  }
+]

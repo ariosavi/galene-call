@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/SherClockHolmes/webpush-go"
+	"github.com/gorilla/mux"
 	_ "modernc.org/sqlite"
 )
 
@@ -94,6 +94,7 @@ func openDatabase(path string) (*sql.DB, error) {
 func newRouter() *mux.Router {
 	r := mux.NewRouter()
 	r.HandleFunc("/api/vapid-public", getVapidPublic).Methods("GET")
+	r.HandleFunc("/api/ice-servers", getIceServers).Methods("GET")
 	r.HandleFunc("/api/rooms", createRoom).Methods("POST")
 	r.HandleFunc("/api/rooms/{code}/presence", getPresence).Methods("GET")
 	r.HandleFunc("/api/rooms/{code}", getRoom).Methods("GET")
@@ -212,7 +213,7 @@ func createRoom(w http.ResponseWriter, r *http.Request) {
 	} else {
 		groupDef := map[string]any{
 			"wildcard-user": map[string]any{
-				"password":     map[string]string{"type": "wildcard"},
+				"password":    map[string]string{"type": "wildcard"},
 				"permissions": "present",
 			},
 			"public": true,

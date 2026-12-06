@@ -16,11 +16,14 @@ WORKDIR /app
 COPY --from=builder /galene /app/galene
 COPY --from=builder /src/static /app/static
 COPY config.json /app/data/config.json
+COPY entrypoint.sh /app/entrypoint.sh
 
-RUN mkdir -p /app/groups /app/data
+RUN chmod +x /app/entrypoint.sh \
+    && mkdir -p /app/groups /app/data
 
-EXPOSE 8443
+EXPOSE 8443/tcp 8443/udp 1194/tcp 1194/udp
 
-# -udp-range with a single port multiplexes media onto 8443/udp so the
-# published port is enough. Without it Galene uses ephemeral UDP ports.
-CMD ["./galene", "-http", ":8443", "-insecure", "-udp-range", "8443"]
+# Default (no GALENE_PUBLIC_IP) is still:
+#   ./galene -http :8443 -insecure -udp-range 8443
+# Set GALENE_PUBLIC_IP to also pass -turn <ip>:1194. See docs/media.md.
+ENTRYPOINT ["/app/entrypoint.sh"]

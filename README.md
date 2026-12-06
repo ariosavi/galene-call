@@ -21,7 +21,7 @@ docker compose up --build -d
 ```
 - Frontend: http://localhost
 - Backend API: http://localhost:8080
-- Galene: https://localhost:8443
+- Galene (plain HTTP): http://localhost:8443
 
 Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
 
@@ -63,7 +63,9 @@ The browser does not open Galene's port directly. It uses the same origin:
 
 `galene/config.json` `proxyURL` must be the URL browsers use to reach Galene, including the `/galene/` prefix. The compose file ships `http://localhost/galene/`. On a public host set it to `https://<your-host>/galene/` and restart Galene before relying on Galene-generated links.
 
-The Galene image is started with `-udp-range 8443`, and Compose publishes `8443/tcp` and `8443/udp`. Forward that UDP port on the firewall. Galene should have a public address for host ICE candidates. On a Docker bridge network those candidates are private container addresses, and the built-in TURN server is unreliable there. On a VPS, run the Galene container with host networking (and point nginx at `127.0.0.1:8443` instead of the `galene` service name) or give the container a public IP.
+The Galene image is started with `-udp-range 8443`, and Compose publishes `8443/tcp` and `8443/udp`. Forward that UDP port on the firewall. Same-machine calls work with that. Calls across NAT or a mobile network need TURN: set `GALENE_PUBLIC_IP` (built-in TURN on 1194) or `TURN_URLS` plus `TURN_SECRET` (external coturn, served by `GET /api/ice-servers`). Details, ports, and the group/token contract are in [docs/media.md](docs/media.md).
+
+`GALENE_PROXY_URL` (default `http://localhost/galene/`) is written to Galene's `config.json` on each start. On a public host set `https://<your-host>/galene/`.
 
 ## How to Use (Phase 1)
 
