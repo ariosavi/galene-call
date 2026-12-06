@@ -1,4 +1,4 @@
-version: '3.8'
+version: "3.8"
 
 services:
   galene:
@@ -7,32 +7,40 @@ services:
       - "8443:8443"
     volumes:
       - galene-data:/data
+      - ./galene-groups:/data/groups:ro
     environment:
       - GALENE_INSECURE=1
     command: ["-http", ":8443"]
+    restart: unless-stopped
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
     ports:
       - "8080:8080"
-    volumes:
-      - ./backend:/app
     environment:
       - PORT=8080
+      # Set these for production
+      - VAPID_PUBLIC=
+      - VAPID_PRIVATE=
+    volumes:
+      - backend-data:/app/data
+    restart: unless-stopped
     depends_on:
       - galene
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
     ports:
-      - "5173:5173"
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - "80:80"
     environment:
       - VITE_GALENE_URL=https://localhost:8443
+    restart: unless-stopped
     depends_on:
       - backend
 
 volumes:
   galene-data:
+  backend-data:
