@@ -12,6 +12,83 @@ Build a 1-to-1 audio/video calling system as a web app / PWA with the ability fo
 - The second user receives a Web Push notification and can Accept or Reject
 - After Accept, both parties join the same fixed Galene room and media connects
 
+## How It Works (Phase 1)
+
+### System Architecture
+
+```mermaid
+graph TD
+    subgraph Frontend["React PWA (Vite)"]
+        UI[Call UI<br/>Calling / Incoming / Active]
+        SW[Service Worker<br/>Web Push Handler]
+        MediaClient[Galene Media Client<br/>protocol.js]
+    end
+
+    subgraph Backend["Go + SQLite"]
+        API[Call Coordination API]
+        DB[(SQLite)]
+        Push[VAPID Web Push]
+    end
+
+    subgraph Media["Galene Server"]
+        SFU[WebRTC SFU]
+        Rooms[Media Rooms]
+    end
+
+    UI --> API
+    SW --> API
+    API --> DB
+    API --> Push
+    Push --> SW
+    MediaClient --> SFU
+    SFU --> Rooms
+
+    style Frontend fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    style Backend fill:#065f46,stroke:#34d399,color:#fff
+    style Media fill:#7c2d12,stroke:#fb923c,color:#fff
+```
+
+### Call Flow
+
+```mermaid
+sequenceDiagram
+    participant A as User A (Caller)
+    participant FE_A as Frontend A
+    participant BE as Go Backend
+    participant Push as Web Push
+    participant FE_B as Frontend B
+    participant B as User B (Callee)
+    participant Galene as Galene SFU
+
+    A->>FE_A: Click Call
+    FE_A->>BE: POST /api/calls
+    BE->>BE: Create session (ringing)
+    BE->>Push: Send incoming-call notification
+    Push->>FE_B: Web Push
+    FE_B->>B: Show Incoming Call UI
+    B->>FE_B: Accept
+    FE_B->>BE: POST /api/calls/{id}/accept
+    BE->>BE: Update status to accepted
+    FE_A->>BE: Poll status → accepted
+    FE_A->>Galene: Join fixed room (media)
+    FE_B->>Galene: Join fixed room (media)
+    Galene-->>FE_A: Audio/Video streams
+    Galene-->>FE_B: Audio/Video streams
+
+    Note over A,B: During call: Mute / Camera / End Call
+```
+
+### Key Features (Phase 1)
+
+| Feature                  | Handled By          | Notes                              |
+|--------------------------|---------------------|------------------------------------|
+| Fixed room link          | Backend + Frontend  | Persistent link mapped to Galene group |
+| Real ringing (Web Push)  | Backend (VAPID)     | Works even when app is closed      |
+| Accept / Reject / Cancel | Backend + Frontend  | Full session state machine         |
+| Audio + Video            | Galene SFU          | Via custom frontend using protocol.js |
+| Mute / Camera / End      | Frontend            | Standard call controls             |
+| Missed / Timeout         | Backend             | Automatic state transition         |
+
 ## Core Technical Foundation
 
 The project is built on **Galene**:
