@@ -40,10 +40,14 @@ export default function Room() {
   const registerDevice = useCallback(async () => {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
     try {
+      const storageKey = `deviceId-${code}`
+      let storedId = localStorage.getItem(storageKey)
+
       const reg = await navigator.serviceWorker.ready
       const vapidRes = await fetch('/api/vapid-public')
       const { publicKey } = await vapidRes.json()
       if (!publicKey) return
+
       let sub = await reg.pushManager.getSubscription()
       if (!sub) {
         sub = await reg.pushManager.subscribe({
@@ -51,17 +55,23 @@ export default function Room() {
           applicationServerKey: urlBase64ToUint8Array(publicKey),
         })
       }
+
       const res = await fetch('/api/devices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          deviceId: storedId || undefined,
           roomId: code,
           name: localStorage.getItem('displayName') || 'User',
           subscription: sub,
         }),
       })
       const data = await res.json()
-      setDeviceId(data.deviceId)
+      const newId = data.deviceId
+      if (newId && newId !== storedId) {
+        localStorage.setItem(storageKey, newId)
+      }
+      setDeviceId(newId)
     } catch (e) {
       console.warn('Push registration failed', e)
     }
