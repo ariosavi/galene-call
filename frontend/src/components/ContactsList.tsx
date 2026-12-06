@@ -33,7 +33,7 @@ export default function ContactsList({
           <IconPerson />
         </span>
         <h3>No contacts yet</h3>
-        <p>Tap New contact for a private link. Share it once, then call from here.</p>
+        <p>Use New contact for a private link. Share it once, then call from here.</p>
       </div>
     )
   }

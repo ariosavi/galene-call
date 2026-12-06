@@ -104,6 +104,44 @@ export default function VideoStage({
   }, [])
 
   useEffect(() => {
+    const stage = stageRef.current
+    const video = remoteRef.current
+    if (!stage || !video) return
+    const query = window.matchMedia('(min-width: 840px) and (min-height: 640px)')
+
+    function place() {
+      if (!stage || !video || !query.matches || video.videoWidth === 0 || video.videoHeight === 0) {
+        stage?.style.removeProperty('--pip-inset-right')
+        stage?.style.removeProperty('--pip-inset-bottom')
+        return
+      }
+      const box = stage.getBoundingClientRect()
+      const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight)
+      const frameW = video.videoWidth * scale
+      const frameH = video.videoHeight * scale
+      const letterX = Math.max(0, (box.width - frameW) / 2)
+      const letterY = Math.max(0, (box.height - frameH) / 2)
+      const pip = pipRef.current?.getBoundingClientRect()
+      const pipW = pip?.width ?? 0
+      const pipH = pip?.height ?? 0
+      const right = Math.min(letterX + 16, Math.max(16, box.width - letterX - pipW - 16))
+      const bottom = Math.min(letterY + 16, Math.max(16, box.height - letterY - pipH - 16))
+      stage.style.setProperty('--pip-inset-right', `${Math.round(right)}px`)
+      stage.style.setProperty('--pip-inset-bottom', `${Math.round(bottom)}px`)
+    }
+
+    place()
+    video.addEventListener('resize', place)
+    window.addEventListener('resize', place)
+    query.addEventListener('change', place)
+    return () => {
+      video.removeEventListener('resize', place)
+      window.removeEventListener('resize', place)
+      query.removeEventListener('change', place)
+    }
+  }, [remoteRef, remoteLive])
+
+  useEffect(() => {
     function onResize() {
       const stage = stageRef.current
       const pip = pipRef.current

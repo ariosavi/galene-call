@@ -30,7 +30,13 @@ export default function ContactsHome({
       <header className="topbar">
         <Brand asHeading subtitle="Private 1-to-1 calls" />
         {selfName && onEditName ? (
-          <button type="button" className="profile-chip" onClick={onEditName}>
+          <button
+            type="button"
+            className="profile-chip"
+            onClick={onEditName}
+            aria-label={`Your name, ${selfName}. Edit`}
+            title="Edit your name"
+          >
             <span className="profile-chip__name">{selfName}</span>
           </button>
         ) : null}
