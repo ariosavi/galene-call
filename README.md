@@ -14,37 +14,42 @@ Build a 1-to-1 audio/video calling system as a web app / PWA with the ability fo
 
 ## Getting Started
 
-### Prerequisites
+### Production (recommended — one command)
+```bash
+# Optional: set VAPID keys in docker-compose.yml or a .env file
+docker compose up --build -d
+```
+- Frontend: http://localhost
+- Backend API: http://localhost:8080
+- Galene: https://localhost:8443
+
+Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
+
+### Development
+#### Prerequisites
 - Go 1.22+
 - Node.js 18+
 - A running Galene server (see https://galene.org)
 
-### 1. Backend
+#### Backend
 ```bash
 cd backend
 go mod tidy
 go run main.go
 ```
-Backend listens on `:8080`. VAPID keys are auto-generated on first run (set `VAPID_PUBLIC` and `VAPID_PRIVATE` for production).
 
-### 2. Frontend
+#### Frontend
 ```bash
 cd frontend
 cp .env.example .env   # optional, set VITE_GALENE_URL
 npm install
 npm run dev
 ```
-Frontend runs on `http://localhost:5173` and proxies `/api` to the backend.
 
-### 3. Galene
-Start Galene and ensure groups named `call-<code>` exist (or configure auto-subgroups). The frontend connects to the URL in `VITE_GALENE_URL` (default `https://localhost:8443`).
+#### Galene
+Start Galene and ensure groups named `call-<code>` exist. The frontend connects to the URL in `VITE_GALENE_URL` (default `https://localhost:8443`).
 
 For full media integration, copy `static/protocol.js` from a Galene checkout into `frontend/public/protocol.js` and complete the `connectToGalene` function in `frontend/src/pages/Room.tsx` following the official client guide: https://galene.org/galene-client.html
-
-### Docker Compose (optional)
-```bash
-docker compose up --build
-```
 
 ## How to Use (Phase 1)
 
