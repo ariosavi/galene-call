@@ -15,6 +15,7 @@ export default function Room() {
   const [callId, setCallId] = useState('')
   const [muted, setMuted] = useState(false)
   const [cameraOn, setCameraOn] = useState(true)
+  const [mediaError, setMediaError] = useState('')
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
@@ -197,16 +198,21 @@ export default function Room() {
   }
 
   async function startMedia() {
+    setMediaError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
       })
       localStreamRef.current = stream
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream
+        localVideoRef.current.play().catch(() => {})
+      }
       await connectToGalene(stream)
-    } catch (e) {
+    } catch (e: any) {
       console.error(e)
+      setMediaError(e?.message || 'Could not access camera/microphone')
       alert('Could not access camera/microphone')
     }
   }
@@ -214,52 +220,121 @@ export default function Room() {
   async function connectToGalene(stream: MediaStream) {
     if (!window.ServerConnection || !room) {
       console.error('Galene protocol not loaded')
+      setMediaError('Galene protocol not loaded')
       return
     }
+
     const group = room.galeneGroup
 
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const endpoint = `${wsProto}//${window.location.host}/galene/ws`
+    // Official way: fetch group .status to get the correct WebSocket endpoint
+    let endpoint: string
+    try {
+      const statusUrl = `/galene/group/${group}/.status`
+      console.log('Fetching Galene status from', statusUrl)
+      const statusRes = await fetch(statusUrl)
+      if (!statusRes.ok) {
+        throw new Error(`Status ${statusRes.status}: ${statusRes.statusText}`)
+      }
+      const status = await statusRes.json()
+      endpoint = status.endpoint
+      console.log('Galene status endpoint:', endpoint)
+
+      // If endpoint is relative or points to internal host, rewrite through our proxy
+      if (endpoint.startsWith('ws://') || endpoint.startsWith('wss://')) {
+        try {
+          const u = new URL(endpoint)
+          // Force through same origin proxy
+          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+          endpoint = `${wsProto}//${window.location.host}/galene${u.pathname}${u.search}`
+        } catch {}
+      } else if (endpoint.startsWith('/')) {
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+        endpoint = `${wsProto}//${window.location.host}/galene${endpoint}`
+      }
+    } catch (e) {
+      console.warn('Could not fetch .status, falling back to /galene/ws', e)
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      endpoint = `${wsProto}//${window.location.host}/galene/ws`
+    }
+
+    console.log('Connecting to Galene endpoint:', endpoint)
 
     const sc = new window.ServerConnection()
     scRef.current = sc
 
     sc.onconnected = () => {
-      console.log('Galene connected, joining', group)
-      sc.join(group, 'join', 'user-' + (deviceId || 'anon').slice(0, 8), '')
+      console.log('Galene WebSocket connected, joining group', group)
+      const username = 'user-' + (deviceId || 'anon').slice(0, 8)
+      // password empty string for wildcard groups
+      sc.join(group, username, '')
     }
 
-    sc.onjoined = (kind: string) => {
-      console.log('onjoined', kind)
-      if (kind === 'join') {
-        sc.request({ '': ['audio', 'video'] })
-        const up = sc.newUpStream()
-        up.label = 'camera'
-        stream.getTracks().forEach(track => {
-          try {
-            up.pc.addTrack(track, stream)
-            console.log('Added track', track.kind)
-          } catch (err) {
-            console.error('addTrack failed', err)
-          }
-        })
+    sc.onjoined = (kind: string, _group: string, perms: string[] | any) => {
+      console.log('onjoined kind=', kind, 'perms=', perms)
+      if (kind === 'fail') {
+        setMediaError('Failed to join Galene group')
+        return
       }
-    }
+      if (kind === 'join' || kind === 'change') {
+        // Request remote audio + video
+        sc.request({ '': ['audio', 'video'] })
 
-    sc.ondownstream = (streamObj: any) => {
-      console.log('ondownstream received, label=', streamObj.label)
-      streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
-        console.log('ondowntrack', _track?.kind)
-        if (remoteVideoRef.current && remoteStream) {
-          remoteVideoRef.current.srcObject = remoteStream
+        // Check present permission (can be array or object depending on version)
+        const hasPresent =
+          Array.isArray(perms)
+            ? perms.includes('present')
+            : perms && (perms.present || (Array.isArray(perms.permissions) && perms.permissions.includes('present')))
+
+        if (!hasPresent && kind === 'join') {
+          console.warn('No present permission, still trying to publish')
+        }
+
+        // Publish local stream
+        try {
+          const up = sc.newUpStream()
+          up.label = 'camera'
+          up.onerror = (err: any) => console.error('UpStream error', err)
+          up.onstatus = (status: string) => console.log('UpStream status', status)
+
+          stream.getTracks().forEach(track => {
+            try {
+              up.pc.addTrack(track, stream)
+              console.log('Added local track:', track.kind, track.id)
+            } catch (err) {
+              console.error('addTrack failed', err)
+            }
+          })
+        } catch (err) {
+          console.error('newUpStream failed', err)
+          setMediaError('Failed to publish media')
         }
       }
     }
 
-    sc.onclose = () => console.log('Galene closed')
-    sc.onerror = (err: any) => console.error('Galene error', err)
+    sc.ondownstream = (streamObj: any) => {
+      console.log('ondownstream label=', streamObj.label, 'id=', streamObj.id)
+      streamObj.onclose = () => console.log('Downstream closed')
+      streamObj.onerror = (err: any) => console.error('Downstream error', err)
+      streamObj.onstatus = (status: string) => console.log('Downstream status', status)
 
-    console.log('Connecting to', endpoint)
+      streamObj.ondowntrack = (track: MediaStreamTrack, remoteStream: MediaStream) => {
+        console.log('ondowntrack received:', track?.kind, track?.id)
+        if (remoteVideoRef.current && remoteStream) {
+          remoteVideoRef.current.srcObject = remoteStream
+          remoteVideoRef.current.play().catch(e => console.warn('remote play failed', e))
+        }
+      }
+    }
+
+    sc.onclose = () => {
+      console.log('Galene connection closed')
+    }
+
+    sc.onerror = (err: any) => {
+      console.error('Galene error', err)
+      setMediaError(String(err))
+    }
+
     sc.connect(endpoint)
   }
 
@@ -284,6 +359,7 @@ export default function Room() {
     scRef.current?.close()
     setCallStatus('idle')
     setCallId('')
+    setMediaError('')
   }
 
   useEffect(() => {
@@ -318,6 +394,7 @@ export default function Room() {
       <h1>Room {code}</h1>
       <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
       <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Device: {deviceId || 'registering...'}</p>
+      {mediaError && <p style={{ color: '#ef4444', fontSize: '0.9rem' }}>{mediaError}</p>}
 
       {callStatus === 'idle' && (
         <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.3rem', padding: '1rem 2.5rem', marginTop: '1rem' }}>
