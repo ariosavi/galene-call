@@ -164,40 +164,33 @@ export default function Room() {
       return
     }
     const group = room.galeneGroup
-    const statusRes = await fetch(`/galene/group/${group}/.status`)
-    if (!statusRes.ok) {
-      console.error('Could not get Galene group status', statusRes.status)
-      return
-    }
-    const status = await statusRes.json()
 
-    // Rewrite endpoint to go through the same-origin proxy
-    let endpoint = status.endpoint || ''
-    try {
-      const u = new URL(endpoint, window.location.origin)
-      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      endpoint = `${wsProto}//${window.location.host}/galene${u.pathname}${u.search}`
-    } catch (e) {
-      console.warn('Could not rewrite endpoint, using as-is', e)
-    }
+    // Force WebSocket through the reverse proxy at /galene/ws
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const endpoint = `${wsProto}//${window.location.host}/galene/ws`
 
     const sc = new window.ServerConnection()
     scRef.current = sc
 
     sc.onconnected = () => {
+      console.log('Galene connected, joining group', group)
       sc.join(group, 'join', 'user-' + (deviceId || 'anon').slice(0, 8), '')
     }
 
-    sc.onjoined = () => {
-      sc.request({ '': ['audio', 'video'] })
-      const up = sc.newUpStream()
-      up.label = 'camera'
-      stream.getTracks().forEach(track => {
-        up.pc.addTrack(track, stream)
-      })
+    sc.onjoined = (kind: string) => {
+      console.log('Joined Galene group, kind:', kind)
+      if (kind === 'join') {
+        sc.request({ '': ['audio', 'video'] })
+        const up = sc.newUpStream()
+        up.label = 'camera'
+        stream.getTracks().forEach(track => {
+          up.pc.addTrack(track, stream)
+        })
+      }
     }
 
     sc.ondownstream = (streamObj: any) => {
+      console.log('Downstream stream received')
       streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
         if (remoteVideoRef.current && remoteStream) {
           remoteVideoRef.current.srcObject = remoteStream
