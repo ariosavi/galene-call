@@ -1,3 +1,9 @@
+/* eslint-disable no-restricted-globals */
+import { precacheAndRoute } from 'workbox-precaching'
+
+// VitePWA injectManifest requires this
+precacheAndRoute(self.__WB_MANIFEST)
+
 self.addEventListener('push', (event) => {
   const data = event.data?.json() || {}
   console.log('Push received', data)
