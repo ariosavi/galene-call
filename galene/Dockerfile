@@ -19,6 +19,8 @@ COPY config.json /app/data/config.json
 
 RUN mkdir -p /app/groups /app/data
 
-EXPOSE 8443
+EXPOSE 8443 1194/udp
 
-CMD ["./galene", "-http", ":8443", "-insecure"]
+# TURN host can be overridden at runtime with -turn
+# Default listens on all interfaces; clients need the public IP/hostname
+CMD ["./galene", "-http", ":8443", "-insecure", "-turn", ":1194"]
