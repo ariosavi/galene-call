@@ -1,5 +1,9 @@
 FROM node:20-alpine AS builder
 WORKDIR /app
+
+ARG VITE_GALENE_URL=http://localhost:8443
+ENV VITE_GALENE_URL=$VITE_GALENE_URL
+
 COPY package*.json ./
 RUN npm install
 COPY . .
