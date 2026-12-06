@@ -61,6 +61,7 @@ func main() {
 	r.HandleFunc("/api/vapid-public", getVapidPublic).Methods("GET")
 	r.HandleFunc("/api/rooms", createRoom).Methods("POST")
 	r.HandleFunc("/api/rooms/{code}", getRoom).Methods("GET")
+	r.HandleFunc("/api/rooms/{id}/incoming", getIncomingCall).Methods("GET")
 	r.HandleFunc("/api/devices", registerDevice).Methods("POST")
 	r.HandleFunc("/api/calls", startCall).Methods("POST")
 	r.HandleFunc("/api/calls/{id}/accept", acceptCall).Methods("POST")
@@ -183,6 +184,30 @@ func getRoom(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func getIncomingCall(w http.ResponseWriter, r *http.Request) {
+	roomID := mux.Vars(r)["id"]
+	var callID, status string
+	err := db.QueryRow(`
+		SELECT id, status FROM call_sessions
+		WHERE room_id = ? AND status = ?
+		ORDER BY created_at DESC LIMIT 1
+	`, roomID, StatusRinging).Scan(&callID, &status)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{})
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"callId": callID,
+		"status": status,
+	})
+}
+
 func registerDevice(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeviceID     string          `json:"deviceId"`
@@ -196,6 +221,9 @@ func registerDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	subJSON := string(req.Subscription)
+	if subJSON == "null" || subJSON == "" {
+		subJSON = ""
+	}
 	deviceID := req.DeviceID
 
 	if deviceID == "" {
@@ -207,7 +235,6 @@ func registerDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		// Update existing or insert if not found
 		res, err := db.Exec("UPDATE devices SET name = ?, push_subscription = ? WHERE id = ? AND room_id = ?",
 			req.Name, subJSON, deviceID, req.RoomID)
 		if err != nil {
