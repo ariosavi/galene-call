@@ -21,4 +21,4 @@ RUN mkdir -p /app/groups /app/data
 
 EXPOSE 8443
 
-CMD ["./galene", "-http", ":8443"]
+CMD ["./galene", "-http", ":8443", "-insecure"]
