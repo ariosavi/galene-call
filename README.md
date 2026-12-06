@@ -22,8 +22,11 @@ docker compose up --build -d
 - Frontend: http://localhost
 - Backend API: http://localhost:8080
 - Galene: https://localhost:8443
+- Galene built-in TURN: TCP and UDP port 1194
 
 Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
+
+Galene's `proxyURL` defaults to `http://localhost/galene/`. Set `GALENE_PROXY_URL` to the public URL of the `/galene/` proxy (for example `https://calls.example.com/galene/`), or set `PUBLIC_ORIGIN` to the site origin and the container entrypoint appends `/galene/`. The entrypoint rewrites `data/config.json` on each start. See [docs/api.md](docs/api.md#galene-and-deployment).
 
 ### Lightsail Testing (no domain, low memory)
 See [LIGHTSAIL.md](LIGHTSAIL.md) for a lightweight HTTP-only setup suitable for a 512 MB Lightsail instance.
@@ -40,6 +43,8 @@ cd backend
 go mod tidy
 go run main.go
 ```
+
+HTTP API: [docs/api.md](docs/api.md).
 
 #### Frontend
 ```bash
