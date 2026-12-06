@@ -1,8 +1,11 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  const galeneTarget = env.GALENE_PROXY_TARGET || 'http://127.0.0.1:8443'
+  return {
   plugins: [
     react(),
     VitePWA({
@@ -37,7 +40,16 @@ export default defineConfig({
   ],
   server: {
     proxy: {
-      '/api': 'http://localhost:8080'
-    }
+      '/api': 'http://localhost:8080',
+      // Same path nginx uses in production: /galene/ws -> Galene /ws.
+      // Keep the browser Host header. Galene rejects the websocket when
+      // Origin's host and the Host header differ (changeOrigin would do that).
+      '/galene': {
+        target: galeneTarget,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/galene/, '') || '/',
+      },
+    },
+  },
   }
 })

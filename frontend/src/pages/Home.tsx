@@ -19,12 +19,15 @@ export default function Home() {
   }
 
   return (
-    <div className="container">
-      <h1>Galene Call</h1>
-      <p>1-to-1 voice and video calls with real Web Push ringing.</p>
-      <button onClick={createRoom} disabled={loading}>
-        {loading ? 'Creating...' : 'Create Call Room'}
-      </button>
+    <div className="call-screen">
+      <div className="stage">
+        <p className="eyebrow">Galene Call</p>
+        <h1>A private line for two people</h1>
+        <p className="sub">Voice and video, with a real ring when the app is closed.</p>
+        <button className="home-cta" onClick={createRoom} disabled={loading}>
+          {loading ? 'Creating…' : 'Create call room'}
+        </button>
+      </div>
     </div>
   )
 }

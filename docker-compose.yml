@@ -18,7 +18,8 @@ services:
     build:
       context: ./galene
     ports:
-      - "8443:8443"
+      - "8443:8443/tcp"
+      - "8443:8443/udp"
     volumes:
       - galene-data:/app/data
       - ./galene-groups:/app/groups
@@ -44,6 +45,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
+        # Unused by the client. Media is reached at /galene/ws on the page origin.
         - VITE_GALENE_URL=http://localhost:8443
     expose:
       - "80"

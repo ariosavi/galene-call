@@ -50,9 +50,20 @@ npm run dev
 ```
 
 #### Galene
-Start Galene and ensure groups named `call-<code>` exist. The frontend connects to the URL in `VITE_GALENE_URL` (default `https://localhost:8443`).
+Start Galene and ensure groups named `call-<code>` exist. The backend writes those files into `GALENE_GROUPS_DIR` (default `/galene-groups`) when a room is created. Point Galene's `-groups` directory at the same folder.
 
-For full media integration, copy `static/protocol.js` from a Galene checkout into `frontend/public/protocol.js` and complete the `connectToGalene` function in `frontend/src/pages/Room.tsx` following the official client guide: https://galene.org/galene-client.html
+The browser does not open Galene's port directly. It uses the same origin:
+
+- WebSocket: `/galene/ws` (Galene's `/ws`)
+- Group status: `/galene/group/<name>/.status`
+
+`npm run dev` proxies `/galene` to `GALENE_PROXY_TARGET` (default `http://127.0.0.1:8443`). Production nginx does the same; see `frontend/nginx.conf`. The proxy must forward the browser's `Host` header. Galene rejects the websocket when that host does not match the page `Origin`.
+
+### Media and the reverse proxy
+
+`galene/config.json` `proxyURL` must be the URL browsers use to reach Galene, including the `/galene/` prefix. The compose file ships `http://localhost/galene/`. On a public host set it to `https://<your-host>/galene/` and restart Galene before relying on Galene-generated links.
+
+The Galene image is started with `-udp-range 8443`, and Compose publishes `8443/tcp` and `8443/udp`. Forward that UDP port on the firewall. Galene should have a public address for host ICE candidates. On a Docker bridge network those candidates are private container addresses, and the built-in TURN server is unreliable there. On a VPS, run the Galene container with host networking (and point nginx at `127.0.0.1:8443` instead of the `galene` service name) or give the container a public IP.
 
 ## How to Use (Phase 1)
 
@@ -254,7 +265,7 @@ Final states:
 | Call experience    | Phone-like: Ring + Accept/Reject              |
 | Platform           | Web + mobile browser as PWA                   |
 | Authentication v1  | Lightweight: simple name/identifier + fixed link |
-| Online status      | Separate phase                                |
+| Online status      | Heartbeats on the call backend (online / in a call / offline) |
 | Text chat          | Separate phase                                |
 | Screen sharing     | Separate phase                                |
 | Recording          | Separate phase                                |
@@ -272,9 +283,7 @@ Final states:
 - States: Missed / Rejected / Cancelled / Failed
 
 ### Phase 2 — Online Status
-- Online
-- In call
-- Offline
+Implemented. Each open room page heartbeats `POST /api/presence` every 8 seconds. `GET /api/rooms/{code}/presence` reports the other device as `online`, `incall`, or `offline` (no heartbeat for 20 seconds). See `backend/README.md`.
 
 ### Phase 3 — Text Chat
 
