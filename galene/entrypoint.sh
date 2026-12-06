@@ -1,62 +1,47 @@
 #!/bin/sh
-# Keep the verified media command (-http :8443 -insecure -udp-range 8443)
-# and optionally turn on Galene's built-in TURN server.
-# See docs/media.md.
+# Rewrite data/config.json from the environment, then start Galene.
+# The data directory is a volume, so a config.json copied at image build
+# time would stay stale. This runs on every container start.
 set -eu
 
-DATA_DIR=/app/data
-mkdir -p "$DATA_DIR" /app/groups
+data_dir=${GALENE_DATA_DIR:-/app/data}
+groups_dir=${GALENE_GROUPS_DIR:-/app/groups}
+http_addr=${GALENE_HTTP_ADDR:-:8443}
+galene_bin=${GALENE_BIN:-./galene}
 
-PROXY_URL="${GALENE_PROXY_URL:-http://localhost/galene/}"
-case "$PROXY_URL" in
-  *\"*|*\\*)
-    echo "galene: GALENE_PROXY_URL must not contain quotes or backslashes" >&2
-    exit 1
-    ;;
-esac
+mkdir -p "$data_dir" "$groups_dir"
 
-cat > "$DATA_DIR/config.json" <<EOF
+if [ -n "${GALENE_PROXY_URL:-}" ]; then
+	proxy_url=$GALENE_PROXY_URL
+elif [ -n "${PUBLIC_ORIGIN:-}" ]; then
+	# PUBLIC_ORIGIN is the site origin (no path). The app reaches Galene at /galene/.
+	origin=$(printf '%s' "$PUBLIC_ORIGIN" | sed 's:/*$::')
+	proxy_url="${origin}/galene/"
+else
+	proxy_url=http://localhost/galene/
+fi
+
+escaped=$(printf '%s' "$proxy_url" | sed 's/\\/\\\\/g; s/"/\\"/g')
+cat > "$data_dir/config.json" <<EOF
 {
   "writableGroups": true,
-  "proxyURL": "${PROXY_URL}"
+  "proxyURL": "${escaped}"
 }
 EOF
 
-UDP_RANGE="${GALENE_UDP_RANGE:-8443}"
+# "auto" (Galene's default) listens on TCP and UDP 1194.
+# An empty value disables the built-in TURN server.
+# A value such as 203.0.113.1:1194 listens on 1194 and advertises that address.
+turn_addr=${GALENE_TURN_ADDRESS-auto}
 
-# GALENE_TURN:
-#   unset     do not override Galene's default (-turn auto). Inside Docker
-#             that finds no public IPv4 and leaves TURN off, which is what
-#             same-machine calls use.
-#   off       -turn ""
-#   auto      :1194 if GALENE_PUBLIC_IP is unset, else <ip>:1194
-#   host:port advertise this address (listen on 0.0.0.0)
-TURN_FLAG=""
-TURN_ADDR=""
-if [ "${GALENE_TURN:-}" = "off" ] || [ "${GALENE_TURN:-}" = "disable" ]; then
-  TURN_FLAG="-turn"
-  TURN_ADDR=""
-elif [ -n "${GALENE_TURN:-}" ] && [ "${GALENE_TURN}" != "auto" ]; then
-  TURN_FLAG="-turn"
-  TURN_ADDR="$GALENE_TURN"
-elif [ "${GALENE_TURN:-}" = "auto" ] || [ -n "${GALENE_PUBLIC_IP:-}" ]; then
-  TURN_FLAG="-turn"
-  if [ -n "${GALENE_PUBLIC_IP:-}" ]; then
-    TURN_ADDR="${GALENE_PUBLIC_IP}:1194"
-  else
-    echo "galene: GALENE_TURN=auto without GALENE_PUBLIC_IP; listening on :1194" >&2
-    echo "galene: TURN starts only when a public IPv4 is on an interface." >&2
-    TURN_ADDR=":1194"
-  fi
-fi
+# One UDP port for RTP, published as 8443/udp. Galene's default is every
+# ephemeral port, which Docker cannot publish. Override with GALENE_UDP_RANGE.
+udp_range=${GALENE_UDP_RANGE:-8443}
 
-if [ -n "$TURN_FLAG" ]; then
-  echo "galene: proxyURL ${PROXY_URL}, udp-range ${UDP_RANGE}, turn ${TURN_ADDR:-off}"
-else
-  echo "galene: proxyURL ${PROXY_URL}, udp-range ${UDP_RANGE}, turn default"
-fi
-
-if [ -n "$TURN_FLAG" ]; then
-  exec ./galene -http :8443 -insecure -udp-range "$UDP_RANGE" -turn "$TURN_ADDR"
-fi
-exec ./galene -http :8443 -insecure -udp-range "$UDP_RANGE"
+exec "$galene_bin" \
+	-http "$http_addr" \
+	-insecure \
+	-turn "$turn_addr" \
+	-udp-range "$udp_range" \
+	-data "$data_dir/" \
+	-groups "$groups_dir/"

@@ -22,8 +22,11 @@ docker compose up --build -d
 - Frontend: http://localhost
 - Backend API: http://localhost:8080
 - Galene (plain HTTP): http://localhost:8443
+- Galene built-in TURN: TCP and UDP port 1194
 
 Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
+
+Galene's `proxyURL` defaults to `http://localhost/galene/`. Set `GALENE_PROXY_URL` to the public URL of the `/galene/` proxy (for example `https://calls.example.com/galene/`), or set `PUBLIC_ORIGIN` to the site origin and the container entrypoint appends `/galene/`. The entrypoint rewrites `data/config.json` on each start. See [docs/api.md](docs/api.md#galene-and-deployment).
 
 ### Lightsail Testing (no domain, low memory)
 See [LIGHTSAIL.md](LIGHTSAIL.md) for a lightweight HTTP-only setup suitable for a 512 MB Lightsail instance.
@@ -40,6 +43,8 @@ cd backend
 go mod tidy
 go run main.go
 ```
+
+HTTP API: [docs/api.md](docs/api.md).
 
 #### Frontend
 ```bash
@@ -59,13 +64,9 @@ The browser does not open Galene's port directly. It uses the same origin:
 
 `npm run dev` proxies `/galene` to `GALENE_PROXY_TARGET` (default `http://127.0.0.1:8443`). Production nginx does the same; see `frontend/nginx.conf`. The proxy must forward the browser's `Host` header. Galene rejects the websocket when that host does not match the page `Origin`.
 
-### Media and the reverse proxy
+### Media ports
 
-`galene/config.json` `proxyURL` must be the URL browsers use to reach Galene, including the `/galene/` prefix. The compose file ships `http://localhost/galene/`. On a public host set it to `https://<your-host>/galene/` and restart Galene before relying on Galene-generated links.
-
-The Galene image is started with `-udp-range 8443`, and Compose publishes `8443/tcp` and `8443/udp`. Forward that UDP port on the firewall. Same-machine calls work with that. Calls across NAT or a mobile network need TURN: set `GALENE_PUBLIC_IP` (built-in TURN on 1194) or `TURN_URLS` plus `TURN_SECRET` (external coturn, served by `GET /api/ice-servers`). Details, ports, and the group/token contract are in [docs/media.md](docs/media.md).
-
-`GALENE_PROXY_URL` (default `http://localhost/galene/`) is written to Galene's `config.json` on each start. On a public host set `https://<your-host>/galene/`.
+Compose publishes Galene HTTP on TCP 8443 and the RTP mux on UDP 8443 (`-udp-range 8443`). Forward UDP 8443 on the firewall. Built-in TURN is `GALENE_TURN_ADDRESS` (default `auto`, port 1194). In Docker set it to `PUBLIC_IP:1194`. `GET /api/ice-servers` is STUN unless `TURN_URLS` is set; it does not replace Galene's `joined` ICE list. See [docs/media.md](docs/media.md).
 
 ## How to Use (Phase 1)
 

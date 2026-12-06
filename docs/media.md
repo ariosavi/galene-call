@@ -1,100 +1,68 @@
 # Media across NAT
 
-The call path (join, publish, render) lives on the media branch. This document is what that path does not configure: how a phone on another network reaches Galene, and what the backend must expose.
+The call path (join, publish, render) is on the media branch. Signaling, group files, `GET /api/ice-servers`, `proxyURL`, and Galene's built-in TURN port are on the backend branch. This note is how those pieces fit, plus the RTP port the backend branch does not publish.
 
-Same-machine calls only need UDP 8443 (Galene is started with `-udp-range 8443`). Across NAT, host candidates inside Docker are private addresses such as `172.17.0.x`. Those calls need a TURN server the phone can reach.
-
-## What the browser already does
+## Browser
 
 `frontend/src/lib/galeneSession.ts`:
 
-- Connects to `ws(s)://<page-host>/galene/ws`. It does not dial the `endpoint` in `.status`.
-- Joins with `join(group, username, '')`. The empty string is the password. The group file's wildcard password matches it.
-- After `onjoined` with `present`, sends `request({ '': ['audio', 'video'] })` and publishes a send-only `camera` stream.
-- Attaches the third `ondowntrack` argument (the `MediaStream`) to a muted `<video>` and a separate unmuted `<audio>`. `play()` failure shows "Tap to hear".
-- Before connecting, `GET /api/ice-servers`. A non-empty list is passed to `RTCPeerConnection` first, then whatever Galene included in the `joined` message. `404`, a network error, or `[]` leaves Galene's list unchanged.
+- Connects to `ws(s)://<page-host>/galene/ws`. It does not dial the `endpoint` inside `.status`.
+- Joins with `join(group, username, '')`. The empty string is the password. The wildcard password matches it.
+- After `onjoined` includes `present`, sends `request({ '': ['audio', 'video'] })` and publishes a send-only `camera` stream.
+- Attaches the third `ondowntrack` argument (the `MediaStream`) to a muted `<video>` and a separate unmuted `<audio>`. A failed `play()` shows "Tap to hear".
+- Before `connect`, `GET /api/ice-servers`. A parsed list is placed in front of `joined.rtcConfiguration.iceServers` via `onpeerconnection`. `404`, a network error, or a body with no servers leaves Galene's list unchanged. The API list does not include Galene's built-in TURN; that still arrives on `joined`.
 
-Vite (`GALENE_PROXY_TARGET`, default `http://127.0.0.1:8443`) and nginx both strip `/galene` and forward the browser `Host` header. Do not set `changeOrigin` on that proxy: Galene rejects the WebSocket when `Host` and the page `Origin` disagree.
+Vite (`GALENE_PROXY_TARGET`, default `http://127.0.0.1:8443`) and nginx strip `/galene` and forward the browser `Host` header.
 
-| Browser | Galene |
+| Browser | Upstream |
 | --- | --- |
-| `/galene/ws` | `/ws` |
-| `/galene/group/<name>/.status` | `/group/<name>/.status` |
+| `/galene/ws` | Galene `/ws` |
+| `/galene/group/<name>/.status` | Galene `/group/<name>/.status` |
 | `/api/ice-servers` | this backend |
 
-## Group name and join credentials
+## Group file and join
 
-Creating a room writes `groups/call-<code>.json`, where `<code>` is the room id (8 hex digits). The room JSON field `galeneGroup` is `call-<code>`. The file is:
+The backend writes `groups/call-<code>.json` (`galeneGroup` on the room). The file is a wildcard user with permission `present`, `public: false`, and `max-clients` 8. `present` expands to `["present", "message"]` in `joined`. There is no per-user password and no Galene token. Both people publish because the wildcard user applies to every username.
 
-```json
-{
-  "wildcard-user": {
-    "password": { "type": "wildcard" },
-    "permissions": "present"
-  },
-  "public": true
-}
-```
+`protocol.js` is `join(group, username, credentials)`. This client sends a unique username (`u` plus up to 16 alphanumeric characters of the device id) and `credentials: ''`. A future stateful token would be `{ type: 'token', token: '<token>' }` and would need `present`. Nothing in the current API issues one.
 
-`present` is a named set. Galene expands it to `["present", "message"]` in `joined`. `present` is what allows publishing. Both participants use that wildcard user. Usernames are `u` plus up to 16 alphanumeric characters of the device id (`galeneUsername`). They must not both be the literal `join`.
-
-`protocol.js` `join(group, username, credentials)`:
-
-- Today: `credentials` is `''` (wildcard password).
-- A Galene stateful token, if the backend issues one later, is `credentials: { type: 'token', token: '<token>' }`. The token's permissions must include `present`. This client does not send a token; the wildcard user is the contract that works now.
-
-`GALENE_GROUPS_DIR` (default `/galene-groups`) must be the directory Galene reads (`-groups`, `/app/groups` in Compose).
+`GALENE_GROUPS_DIR` must be the directory Galene's `-groups` flag reads (`/app/groups` in Compose, bind-mounted from `./galene-groups`).
 
 ## `GET /api/ice-servers`
 
-`200` `application/json`. Either a bare array or `{ "iceServers": [ ... ] }` is accepted. Each entry:
+`200` JSON array of `RTCIceServer`. The client also accepts `{ "iceServers": [ ... ] }`.
 
-```json
-{
-  "urls": ["turn:turn.example.org:443", "turn:turn.example.org:443?transport=tcp"],
-  "username": "1700086400:galene",
-  "credential": "<base64>"
-}
-```
+With no `TURN_URLS`, the array is STUN only. The default STUN URL is `stun:stun.l.google.com:19302` (`STUN_URLS` replaces it, comma-separated).
 
-`urls` may be a string. `username` and `credential` are optional (STUN-only).
-
-The handler reads:
+With `TURN_URLS` (comma-separated):
 
 | Variable | Role |
 | --- | --- |
-| `TURN_URLS` | Comma-separated `stun:` / `turn:` URLs. Unset returns `[]` |
-| `TURN_SECRET` | coturn `use-auth-secret`. Username is `<unix expiry>` or `<expiry>:<TURN_USERNAME>`. Credential is base64(HMAC-SHA1(secret, username)). Lifetime is 24 hours |
-| `TURN_USERNAME` / `TURN_CREDENTIAL` | Static password when `TURN_SECRET` is unset |
+| `TURN_SECRET` | coturn `use-auth-secret`. Username is `<unix expiry>:<user id>`, or `<expiry>:galene` when the request has no device. Credential is base64(HMAC-SHA1(secret, username)) |
+| `TURN_CREDENTIAL_TTL` | Seconds, default 3600, allowed 60–86400 |
+| `TURN_USERNAME` / `TURN_PASSWORD` | Static password when `TURN_SECRET` is unset |
 
-Coturn must use the same secret. The browser receives a normal password, not Galene's `credentialType: "hmac-sha1"` form.
+Coturn must use the same secret. The browser receives a normal password.
 
-## Built-in Galene TURN
+## Galene process
 
-The image entrypoint keeps `-http :8443 -insecure -udp-range 8443`. It passes `-turn` only when asked:
+The entrypoint rewrites `data/config.json` on every start:
 
-| Variable | Effect |
-| --- | --- |
-| unset | Galene's default `-turn auto` (no public IPv4 in Docker means TURN stays off) |
-| `GALENE_PUBLIC_IP` | `-turn <ip>:1194` |
-| `GALENE_TURN=off` | `-turn ""` |
-| `GALENE_TURN=host:port` | that address |
-| `GALENE_TURN=auto` | `:1194`, or `<GALENE_PUBLIC_IP>:1194` |
-| `GALENE_UDP_RANGE` | default `8443` |
-| `GALENE_PROXY_URL` | written to `data/config.json` each start. Default `http://localhost/galene/`. Public host: `https://<host>/galene/` |
+1. `GALENE_PROXY_URL` if set (full URL, including `/galene/`).
+2. Else `PUBLIC_ORIGIN` with `/galene/` appended (`PUBLIC_ORIGIN` has no path, for example `https://calls.example.com`).
+3. Else `http://localhost/galene/`.
 
-Ports:
+`GALENE_TURN_ADDRESS` is passed to `-turn`. Default `auto` (listen on TCP and UDP 1194). Set it empty to disable TURN. In Docker the container usually has no public IPv4, so set `GALENE_TURN_ADDRESS` to `PUBLIC_IP:1194` and do not remap 1194 to another host port. The API does not advertise this built-in server; clients learn it from `joined.rtcConfiguration`.
+
+`-udp-range` defaults to `8443` (`GALENE_UDP_RANGE` overrides). Compose publishes that as `8443/udp` so RTP is not stuck on unpublished ephemeral ports. Same-machine calls use this mux. Forward UDP 8443 on the firewall.
 
 | Port | Proto | Why |
 | --- | --- | --- |
 | 80, 443 | TCP | Caddy: the app and the WebSocket |
-| 8443 | TCP | Galene HTTP, reached by nginx as `galene:8443` |
+| 8443 | TCP | Galene HTTP (`galene:8443` from nginx) |
 | 8443 | UDP | RTP mux (`-udp-range 8443`) |
-| 1194 | TCP and UDP | TURN control, only if `-turn` is on |
-| ephemeral UDP (often 32768-60999) | UDP | TURN relay sockets. Publishing 1194 is not enough |
+| 1194 | TCP and UDP | Built-in TURN. Relay allocations also use ephemeral UDP ports on the host when the address is public |
 
-Galene's built-in TURN refuses 10/8, 172.16/12, and 192.168/16, so `-turn :1194` does nothing on a Docker bridge or a Lightsail instance whose interface IP is private. Set `GALENE_PUBLIC_IP` to the address clients use.
+Galene's built-in TURN ignores 10/8, 172.16/12, and 192.168/16. On a bridge network, `-turn auto` often never starts. `GALENE_TURN_ADDRESS=PUBLIC_IP:1194` advertises the public address, but TURN relay sockets are extra UDP ports inside the container. Publishing 1194 does not publish those. For the built-in server across NAT, run Galene with host networking (nginx then uses `127.0.0.1:8443`, not the `galene` DNS name) and open UDP 8443, TCP/UDP 1194, and the ephemeral UDP range. An external coturn via `TURN_URLS` and `TURN_SECRET` keeps the relay outside the Galene container.
 
-Relay allocations bind extra UDP ports inside the container. On a bridge network those ports are not published, so a phone cannot send media to them. For the built-in server, run Galene with host networking and point nginx at `127.0.0.1:8443` (the Compose file uses the `galene` DNS name, which host networking removes), and open UDP 8443, UDP/TCP 1194, and the ephemeral UDP range on the security group. An external coturn (`TURN_URLS` + `TURN_SECRET`) avoids that: the relay is not inside the Galene container.
-
-`galene/ice-servers.json.example` is the file Galene itself reads as `data/ice-servers.json`. If that file exists, `-turn auto` does not start the built-in server; an explicit `-turn <public>:1194` still does, and Galene prefers the file. Putting TURN only in that file also works, because this client uses the `joined` `rtcConfiguration` when `/api/ice-servers` is empty.
+`galene/ice-servers.json.example` is Galene's own `data/ice-servers.json` shape. If that file exists, `-turn auto` does not start the built-in server. This deployment uses the entrypoint and `GET /api/ice-servers` instead of that file.

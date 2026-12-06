@@ -18,21 +18,22 @@ services:
     build:
       context: ./galene
     ports:
-      - "8443:8443/tcp"
+      - "8443:8443"
+      # RTP mux. The entrypoint passes -udp-range 8443 unless GALENE_UDP_RANGE is set.
       - "8443:8443/udp"
-      # Built-in TURN control port. Relay allocations use extra UDP ports;
-      # see docs/media.md before relying on this across NAT.
+      # Built-in TURN (-turn auto). Clients connect here directly, not via the HTTP proxy.
+      # Keep host and container port 1194: Galene advertises the port it listens on.
       - "1194:1194/tcp"
       - "1194:1194/udp"
     environment:
-      # Public address clients use to reach TURN. Unset keeps TURN off
-      # (same-machine calls use the 8443/udp mux). Example: 203.0.113.10
-      GALENE_PUBLIC_IP: ${GALENE_PUBLIC_IP:-}
-      # off | auto | host:port. Unset leaves Galene's default.
-      GALENE_TURN: ${GALENE_TURN:-}
-      GALENE_UDP_RANGE: ${GALENE_UDP_RANGE:-8443}
-      # External URL of the /galene/ prefix, including scheme and path.
-      GALENE_PROXY_URL: ${GALENE_PROXY_URL:-http://localhost/galene/}
+      # Full URL Galene is reached at, including the /galene/ path. Overrides PUBLIC_ORIGIN.
+      - GALENE_PROXY_URL=${GALENE_PROXY_URL:-}
+      # Site origin with no path, for example https://calls.example.com.
+      # The entrypoint appends /galene/ to that origin.
+      - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+      # auto (default) listens on :1194. Set empty to disable. Or PUBLIC_IP:1194 behind NAT.
+      - GALENE_TURN_ADDRESS=${GALENE_TURN_ADDRESS-auto}
+      - GALENE_UDP_RANGE=${GALENE_UDP_RANGE:-8443}
     volumes:
       - galene-data:/app/data
       - ./galene-groups:/app/groups
@@ -45,12 +46,8 @@ services:
       - "8080:8080"
     environment:
       - PORT=8080
+      - DATA_DIR=/app/data
       - GALENE_GROUPS_DIR=/galene-groups
-      # Optional external TURN (coturn). Empty means GET /api/ice-servers is [].
-      - TURN_URLS=${TURN_URLS:-}
-      - TURN_SECRET=${TURN_SECRET:-}
-      - TURN_USERNAME=${TURN_USERNAME:-}
-      - TURN_CREDENTIAL=${TURN_CREDENTIAL:-}
     volumes:
       - backend-data:/app/data
       - ./galene-groups:/galene-groups
