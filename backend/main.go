@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -35,7 +36,14 @@ const (
 
 func main() {
 	var err error
-	db, err = sql.Open("sqlite", "./galene-call.db")
+
+	dataDir := "/app/data"
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		log.Fatal(err)
+	}
+	dbPath := filepath.Join(dataDir, "galene-call.db")
+
+	db, err = sql.Open("sqlite", dbPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -47,7 +55,6 @@ func main() {
 
 	loadOrGenerateVAPID()
 
-	// Start background timeout checker
 	go callTimeoutChecker()
 
 	r := mux.NewRouter()
@@ -219,7 +226,6 @@ func startCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Send push to other devices in the room
 	go sendIncomingCallPush(req.RoomID, req.CallerDeviceID, callID)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -307,7 +313,6 @@ func getCallStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": status})
 }
 
-// callTimeoutChecker marks ringing calls as missed after 45 seconds
 func callTimeoutChecker() {
 	ticker := time.NewTicker(5 * time.Second)
 	for range ticker.C {
