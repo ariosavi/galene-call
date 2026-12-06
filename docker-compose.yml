@@ -2,15 +2,13 @@ version: "3.8"
 
 services:
   galene:
-    image: jech/galene:latest
+    build:
+      context: ./galene
     ports:
       - "8443:8443"
     volumes:
-      - galene-data:/data
-      - ./galene-groups:/data/groups:ro
-    environment:
-      - GALENE_INSECURE=1
-    command: ["-http", ":8443"]
+      - galene-data:/app/data
+      - ./galene-groups:/app/groups:ro
     restart: unless-stopped
 
   backend:
