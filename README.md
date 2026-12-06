@@ -25,6 +25,9 @@ docker compose up --build -d
 
 Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
 
+### Lightsail Testing (no domain, low memory)
+See [LIGHTSAIL.md](LIGHTSAIL.md) for a lightweight HTTP-only setup suitable for a 512 MB Lightsail instance.
+
 ### Development
 #### Prerequisites
 - Go 1.22+
