@@ -1,472 +1,635 @@
-import { useEffect, useState, useRef, useCallback } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
-import { useRingtone } from '../alerting/useRingtone'
-import { useVibration } from '../alerting/useVibration'
-import { CallUnavailableError, getCall, parseCreatedCallId, parseIncomingPoll, postCallAction } from '../call/callApi'
-import { deviceStorageKey } from '../call/localDevice'
-import { noticeForTerminalState, viewForCall } from '../call/callState'
-import { usePresence } from '../presence/usePresence'
-import { useClientPush } from '../push/useClientPush'
-import type { ClientMessage } from '../push/payload'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import {
+  captureLocalMedia,
+  connectGalene,
+  galeneUsername,
+  type GaleneCall,
+  type GaleneEvent,
+} from '../lib/galeneSession'
+import { presenceLabel, summarizePeers, type PeerPresence, type PresenceSummary } from '../lib/presence'
+import { startIncomingRing, startRingback, stopCallTone, unlockCallAudio } from '../lib/ring'
 
-declare global {
-  interface Window {
-    ServerConnection: any
-  }
+type Phase = 'idle' | 'calling' | 'incoming' | 'active'
+type LeaveAction = 'cancel' | 'reject' | 'end' | 'none'
+
+interface RoomInfo {
+  id: string
+  code: string
+  galeneGroup: string
 }
 
+interface Notice {
+  tone: 'info' | 'error'
+  text: string
+}
+
+const TERMINAL = ['rejected', 'cancelled', 'missed', 'failed', 'ended']
+
 export default function Room() {
-  const { code, roomId: roomIdParam } = useParams()
-  const roomKey = code ?? roomIdParam ?? ''
-  const [searchParams] = useSearchParams()
-  const callFromUrl = searchParams.get('call') ?? ''
-  const [room, setRoom] = useState<any>(null)
+  const { code } = useParams()
+  const [room, setRoom] = useState<RoomInfo | null>(null)
+  const [roomError, setRoomError] = useState('')
   const [deviceId, setDeviceId] = useState('')
-  const [callStatus, setCallStatus] = useState<'idle' | 'calling' | 'incoming' | 'active'>('idle')
+  const [displayName, setDisplayName] = useState(() => localStorage.getItem('displayName') || '')
+  const [phase, setPhase] = useState<Phase>('idle')
   const [callId, setCallId] = useState('')
-  const [notice, setNotice] = useState('')
+  const [callerName, setCallerName] = useState('')
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [muted, setMuted] = useState(false)
   const [cameraOn, setCameraOn] = useState(true)
+  const [cameraBusy, setCameraBusy] = useState(false)
+  const [mediaState, setMediaState] = useState('idle')
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null)
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
+  const [remoteVideoLive, setRemoteVideoLive] = useState(false)
+  const [needsTap, setNeedsTap] = useState(false)
+  const [ringBlocked, setRingBlocked] = useState(false)
+  const [peers, setPeers] = useState<PeerPresence[]>([])
+  const [copied, setCopied] = useState(false)
+  const [starting, setStarting] = useState(false)
+
+  const phaseRef = useRef(phase)
+  const callIdRef = useRef(callId)
+  const deviceIdRef = useRef(deviceId)
+  const nameRef = useRef(displayName)
+  const mediaRef = useRef<GaleneCall | null>(null)
+  const beatRef = useRef<() => void>(() => {})
+  const genRef = useRef(0)
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
-  const localStreamRef = useRef<MediaStream | null>(null)
-  const scRef = useRef<any>(null)
-  const callStatusRef = useRef(callStatus)
-  const callIdRef = useRef(callId)
-  const roomRef = useRef(room)
-  const deviceIdRef = useRef(deviceId)
-  const mediaStartedRef = useRef(false)
-  const appliedUrlCall = useRef('')
-  const startMediaRef = useRef<() => Promise<void>>(async () => {})
-  callStatusRef.current = callStatus
-  callIdRef.current = callId
-  roomRef.current = room
-  deviceIdRef.current = deviceId
-
-  const peer = usePresence(deviceId, room?.id ?? '', callStatus === 'active')
-  useRingtone(callStatus === 'incoming' ? 'ringtone' : callStatus === 'calling' ? 'ringback' : null)
-  useVibration(callStatus === 'incoming')
-
-  useClientPush(message => {
-    onPushMessage(message)
-  })
-
-  function onPushMessage(message: ClientMessage) {
-    const current = roomRef.current
-    const key = current?.id || current?.code || roomKey
-    if (message.room_id && key && message.room_id !== current?.id && message.room_id !== current?.code && message.room_id !== roomKey) {
-      return
-    }
-    if (message.type === 'incoming_call') {
-      if (message.caller.id && message.caller.id === deviceIdRef.current) return
-      setNotice('')
-      setCallId(message.call_id)
-      setCallStatus('incoming')
-      return
-    }
-    if (message.type === 'call_accepted') {
-      if (callIdRef.current && callIdRef.current !== message.call_id) return
-      setNotice('')
-      setCallId(message.call_id)
-      setCallStatus('active')
-      void startMediaRef.current()
-      return
-    }
-    if (message.type === 'call_cancelled' || message.type === 'call_missed' || message.type === 'call_unavailable') {
-      if (!callIdRef.current || (message.call_id && callIdRef.current !== message.call_id)) return
-      setCallStatus('idle')
-      setCallId('')
-      if (message.type === 'call_missed') setNotice('Missed call')
-      else if (message.type === 'call_cancelled') setNotice('Call cancelled')
-      else setNotice('Call no longer available')
-    }
-  }
+  const remoteAudioRef = useRef<HTMLAudioElement>(null)
 
   useEffect(() => {
-    if (!roomKey) return
-    fetch(`/api/rooms/${roomKey}`)
-      .then(r => {
-        if (!r.ok) throw new Error('not found')
-        return r.json()
-      })
-      .then(data => {
-        setRoom({
-          id: data.id,
-          code: data.code ?? data.id,
-          galeneGroup: data.galeneGroup ?? data.galene_group,
-        })
-      })
-      .catch(() => alert('Room not found'))
-    registerDevice()
+    phaseRef.current = phase
+  }, [phase])
+  useEffect(() => {
+    callIdRef.current = callId
+  }, [callId])
+  useEffect(() => {
+    deviceIdRef.current = deviceId
+  }, [deviceId])
+  useEffect(() => {
+    nameRef.current = displayName
+  }, [displayName])
 
-    const script = document.createElement('script')
-    script.src = '/protocol.js'
-    script.async = true
-    document.body.appendChild(script)
+  useEffect(() => {
+    if (!code) return
+    let cancelled = false
+    fetch(`/api/rooms/${code}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Room not found')
+        return res.json() as Promise<RoomInfo>
+      })
+      .then((data) => {
+        if (!cancelled) setRoom(data)
+      })
+      .catch(() => {
+        if (!cancelled) setRoomError('This call link is not valid.')
+      })
+    void registerOnce(code).then((id) => {
+      if (!cancelled && id) setDeviceId(id)
+    })
     return () => {
-      if (script.parentNode) script.parentNode.removeChild(script)
+      cancelled = true
     }
-  }, [roomKey])
+  }, [code])
 
   useEffect(() => {
-    if (!room?.id || !deviceId || callStatus !== 'idle') return
-    const iv = setInterval(async () => {
-      if (callStatusRef.current !== 'idle') return
-      try {
-        const res = await fetch(`/api/rooms/${room.id}/incoming`)
-        if (!res.ok) return
-        const incoming = parseIncomingPoll(await res.json())
-        if (incoming) {
-          setCallId(incoming.callId)
-          setCallStatus('incoming')
-          setNotice('')
-        }
-      } catch {
-        /* polling is a fallback when push is unavailable */
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      if (phase === 'incoming') {
+        const result = await startIncomingRing()
+        if (!cancelled) setRingBlocked(result === 'blocked')
+        return
       }
-    }, 2000)
-    return () => clearInterval(iv)
-  }, [room, deviceId, callStatus])
-
-  useEffect(() => {
-    if (!callFromUrl || !room?.id || !deviceId) return
-    if (appliedUrlCall.current === callFromUrl) return
-    let cancel = false
-    getCall(callFromUrl)
-      .then(call => {
-        if (cancel) return
-        appliedUrlCall.current = callFromUrl
-        const view = viewForCall(call, deviceId)
-        if (view.kind === 'ended') {
-          setCallStatus('idle')
-          setCallId('')
-          setNotice(view.notice)
-          return
-        }
-        setNotice('')
-        setCallId(view.callId)
-        setCallStatus(view.kind)
-        if (view.kind === 'active') void startMediaRef.current()
-      })
-      .catch(error => {
-        if (cancel) return
-        appliedUrlCall.current = callFromUrl
-        if (error instanceof CallUnavailableError) setNotice(error.message)
-      })
-    return () => {
-      cancel = true
-    }
-  }, [callFromUrl, room, deviceId])
-
-  useEffect(() => {
-    if (!callId || (callStatus !== 'calling' && callStatus !== 'incoming')) return
-    let stopped = false
-    const timer = window.setInterval(() => {
-      getCall(callId)
-        .then(call => {
-          if (stopped) return
-          if (call.state === 'accepted') {
-            if (callStatusRef.current === 'calling' || callStatusRef.current === 'incoming') {
-              setCallStatus('active')
-              void startMediaRef.current()
-            }
-            return
-          }
-          if (call.state !== 'ringing') {
-            setCallStatus('idle')
-            setCallId('')
-            setNotice(noticeForTerminalState(call.state))
-          }
-        })
-        .catch(error => {
-          if (stopped) return
-          if (error instanceof CallUnavailableError) {
-            setCallStatus('idle')
-            setCallId('')
-            setNotice(error.message)
-          }
-        })
-    }, 1500)
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
-    }
-  }, [callId, callStatus])
-
-  const registerDevice = useCallback(async () => {
-    if (!roomKey) return
-    const storageKey = deviceStorageKey(roomKey)
-    let storedId = localStorage.getItem(storageKey)
-
-    try {
-      const reg = await navigator.serviceWorker?.ready
-      let sub: PushSubscription | null = null
-      if (reg && 'PushManager' in window) {
-        const vapidRes = await fetch('/api/vapid-public')
-        const { publicKey } = await vapidRes.json()
-        if (publicKey) {
-          sub = await reg.pushManager.getSubscription()
-          if (!sub) {
-            try {
-              sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(publicKey),
-              })
-            } catch (e) {
-              console.warn('Push subscribe failed', e)
-            }
-          }
-        }
+      if (phase === 'calling') {
+        const result = await startRingback()
+        if (!cancelled) setRingBlocked(result === 'blocked')
+        return
       }
+      stopCallTone()
+      if (!cancelled) setRingBlocked(false)
+    }
+    void run()
+    return () => {
+      cancelled = true
+      stopCallTone()
+    }
+  }, [phase])
 
-      const res = await fetch('/api/devices', {
+  useEffect(() => {
+    if (!room || !deviceId) return
+    let stop = false
+    const beat = () => {
+      const state = phaseRef.current === 'active' ? 'incall' : 'online'
+      void fetch('/api/presence', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          deviceId: storedId || undefined,
-          roomId: roomKey,
-          name: localStorage.getItem('displayName') || 'User',
-          subscription: sub || null,
+          deviceId,
+          roomId: room.id,
+          state,
+          name: nameRef.current,
         }),
       })
-      const data = await res.json()
-      const newId = data.deviceId
-      if (newId) {
-        localStorage.setItem(storageKey, newId)
-        setDeviceId(newId)
-      }
-    } catch (e) {
-      console.warn('Device registration failed', e)
-      if (!storedId) {
-        storedId = 'local-' + Date.now()
-        localStorage.setItem(storageKey, storedId)
-      }
-      setDeviceId(storedId)
     }
-  }, [roomKey])
+    const pull = async () => {
+      try {
+        const res = await fetch(`/api/rooms/${room.code}/presence?deviceId=${encodeURIComponent(deviceId)}`)
+        if (!res.ok) return
+        const data = (await res.json()) as { peers?: PeerPresence[] }
+        if (!stop) setPeers(data.peers || [])
+      } catch {
+        /* presence is advisory */
+      }
+    }
+    beatRef.current = beat
+    beat()
+    void pull()
+    const heartbeat = window.setInterval(beat, 8000)
+    const poll = window.setInterval(() => void pull(), 5000)
+    const markOffline = () => {
+      const body = JSON.stringify({
+        deviceId,
+        roomId: room.id,
+        state: 'offline',
+        name: nameRef.current,
+      })
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/presence', new Blob([body], { type: 'application/json' }))
+      }
+    }
+    window.addEventListener('pagehide', markOffline)
+    return () => {
+      stop = true
+      window.clearInterval(heartbeat)
+      window.clearInterval(poll)
+      window.removeEventListener('pagehide', markOffline)
+      markOffline()
+    }
+  }, [room, deviceId])
 
-  async function startCall() {
-    if (!deviceId || !room) {
-      alert('Device not registered. Refresh the page.')
+  useEffect(() => {
+    if (!room || !deviceId) return
+    beatRef.current()
+  }, [displayName, room, deviceId])
+
+  useEffect(() => {
+    if (!room || !deviceId || phase !== 'idle') return
+    let stop = false
+    const poll = window.setInterval(async () => {
+      if (phaseRef.current !== 'idle') return
+      try {
+        const res = await fetch(`/api/rooms/${room.id}/incoming`)
+        if (!res.ok) return
+        const data = (await res.json()) as {
+          callId?: string
+          status?: string
+          callerDeviceId?: string
+          callerName?: string
+        }
+        if (stop || phaseRef.current !== 'idle') return
+        if (data.status === 'ringing' && data.callId && data.callerDeviceId !== deviceId) {
+          setCallerName(data.callerName || '')
+          setCallId(data.callId)
+          setPhase('incoming')
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 2000)
+    return () => {
+      stop = true
+      window.clearInterval(poll)
+    }
+  }, [room, deviceId, phase])
+
+  useEffect(() => {
+    if (!callId || phase === 'idle') return
+    let stop = false
+    const poll = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/calls/${callId}`)
+        if (!res.ok) return
+        const data = (await res.json()) as { status?: string }
+        if (stop || !data.status) return
+        if (phaseRef.current === 'calling' && data.status === 'accepted') {
+          void goActive()
+          return
+        }
+        if (TERMINAL.includes(data.status) && phaseRef.current !== 'idle') {
+          const selfEnded = phaseRef.current === 'active' && data.status === 'ended'
+          void leave('none', selfEnded ? 'Call ended' : statusLabel(data.status))
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 1200)
+    return () => {
+      stop = true
+      window.clearInterval(poll)
+    }
+  }, [callId, phase])
+
+  useEffect(() => {
+    const handler = (event: MessageEvent) => {
+      const data = event.data as { type?: string; callId?: string; callerName?: string } | null
+      if (!data || data.type !== 'incoming-call' || !data.callId) return
+      if (phaseRef.current !== 'idle') return
+      setCallerName(data.callerName || '')
+      setCallId(data.callId)
+      setPhase('incoming')
+    }
+    navigator.serviceWorker?.addEventListener('message', handler)
+    return () => navigator.serviceWorker?.removeEventListener('message', handler)
+  }, [])
+
+  useEffect(() => {
+    const video = localVideoRef.current
+    if (!video) return
+    if (video.srcObject !== localStream) video.srcObject = localStream
+    if (localStream) void video.play().catch(() => {})
+  }, [localStream, phase, cameraOn])
+
+  useEffect(() => {
+    const video = remoteVideoRef.current
+    const audio = remoteAudioRef.current
+    if (phase !== 'active') return
+    if (video && video.srcObject !== remoteStream) {
+      video.srcObject = remoteStream
+      video.muted = true
+    }
+    if (audio && audio.srcObject !== remoteStream) audio.srcObject = remoteStream
+    if (!remoteStream) return
+    const play = async () => {
+      try {
+        await video?.play()
+        await audio?.play()
+        setNeedsTap(false)
+      } catch {
+        setNeedsTap(true)
+      }
+    }
+    void play()
+  }, [remoteStream, phase])
+
+  useEffect(() => {
+    if (!remoteStream) {
+      setRemoteVideoLive(false)
       return
     }
-    setNotice('')
+    const update = () => {
+      setRemoteVideoLive(
+        remoteStream.getVideoTracks().some((track) => track.readyState === 'live' && !track.muted),
+      )
+    }
+    update()
+    remoteStream.addEventListener('addtrack', update)
+    remoteStream.addEventListener('removetrack', update)
+    const tracks = remoteStream.getTracks()
+    tracks.forEach((track) => {
+      track.addEventListener('mute', update)
+      track.addEventListener('unmute', update)
+      track.addEventListener('ended', update)
+    })
+    return () => {
+      remoteStream.removeEventListener('addtrack', update)
+      remoteStream.removeEventListener('removetrack', update)
+      tracks.forEach((track) => {
+        track.removeEventListener('mute', update)
+        track.removeEventListener('unmute', update)
+        track.removeEventListener('ended', update)
+      })
+    }
+  }, [remoteStream])
+
+  useEffect(() => {
+    return () => {
+      phaseRef.current = 'idle'
+      genRef.current += 1
+      mediaRef.current?.close()
+      stopCallTone()
+    }
+  }, [])
+
+  const onMediaEvent = useCallback((event: GaleneEvent) => {
+    if (event.type === 'status') setMediaState(event.state)
+    if (event.type === 'remote-track') setRemoteStream(event.stream)
+    if (event.type === 'error') setNotice({ tone: 'error', text: event.message })
+    if (event.type === 'remote-ended' && phaseRef.current === 'active') {
+      void leave('end', 'Call ended')
+    }
+    if (event.type === 'closed' && phaseRef.current === 'active') {
+      void leave('none', 'Connection lost')
+    }
+  }, [])
+
+  async function goActive() {
+    if (phaseRef.current === 'active' || phaseRef.current === 'idle') return
+    stopCallTone()
+    phaseRef.current = 'active'
+    setPhase('active')
+    setMuted(false)
+    beatRef.current()
+    const gen = ++genRef.current
+    setMediaState('connecting')
+    try {
+      const stream = await captureLocalMedia()
+      if (gen !== genRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      setLocalStream(stream)
+      setCameraOn(stream.getVideoTracks().length > 0)
+      const group = room?.galeneGroup
+      const id = deviceIdRef.current
+      if (!group || !id) throw new Error('This room is not ready yet.')
+      const call = await connectGalene({
+        group,
+        username: galeneUsername(id),
+        displayName: nameRef.current || 'Guest',
+        localStream: stream,
+        onEvent: onMediaEvent,
+      })
+      if (gen !== genRef.current) {
+        call.close()
+        return
+      }
+      mediaRef.current = call
+      if (muted) call.setMuted(true)
+      setMediaState((current) => (current === 'connecting' ? 'joined' : current))
+      beatRef.current()
+    } catch (err) {
+      if (gen !== genRef.current) return
+      setMediaState('failed')
+      setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'Could not start media' })
+    }
+  }
+
+  async function leave(action: LeaveAction, message?: string) {
+    if (phaseRef.current === 'idle') return
+    phaseRef.current = 'idle'
+    genRef.current += 1
+    stopCallTone()
+    const id = callIdRef.current
+    mediaRef.current?.close()
+    mediaRef.current = null
+    setLocalStream(null)
+    setRemoteStream(null)
+    setRemoteVideoLive(false)
+    setNeedsTap(false)
+    setPhase('idle')
+    setCallId('')
+    setCallerName('')
+    setMediaState('idle')
+    setMuted(false)
+    beatRef.current()
+    if (id && action !== 'none') {
+      await fetch(`/api/calls/${id}/${action}`, { method: 'POST' }).catch(() => {})
+    }
+    if (message) setNotice({ tone: action === 'none' && message === 'Connection lost' ? 'error' : 'info', text: message })
+  }
+
+  async function startCall() {
+    if (!deviceId || !room || starting) return
+    unlockCallAudio()
+    setStarting(true)
+    setNotice(null)
     try {
       const res = await fetch('/api/calls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: room.id, callerDeviceId: deviceId }),
+        body: JSON.stringify({
+          roomId: room.id,
+          callerDeviceId: deviceId,
+          callerName: nameRef.current || 'Guest',
+        }),
       })
-      if (!res.ok) {
-        setNotice('Could not start the call')
-        return
-      }
-      setCallId(parseCreatedCallId(await res.json()))
-      setCallStatus('calling')
-    } catch {
-      setNotice('Could not start the call')
-    }
-  }
-
-  async function startMedia() {
-    // One connection per call. The ?call= loader and the status poll can both
-    // observe "accepted"; without this they would each call connectToGalene.
-    if (mediaStartedRef.current) return
-    mediaStartedRef.current = true
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-      })
-      localStreamRef.current = stream
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream
-      await connectToGalene(stream)
-    } catch (e) {
-      mediaStartedRef.current = false
-      console.error(e)
-      alert('Could not access camera/microphone')
-    }
-  }
-  startMediaRef.current = startMedia
-
-  async function connectToGalene(stream: MediaStream) {
-    if (!window.ServerConnection || !room) {
-      console.error('Galene protocol not loaded')
-      return
-    }
-    const group = room.galeneGroup
-
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const endpoint = `${wsProto}//${window.location.host}/galene/ws`
-
-    const sc = new window.ServerConnection()
-    scRef.current = sc
-
-    sc.onconnected = () => {
-      console.log('Galene connected, joining', group)
-      sc.join(group, 'join', 'user-' + (deviceId || 'anon').slice(0, 8), '')
-    }
-
-    sc.onjoined = (kind: string) => {
-      console.log('onjoined', kind)
-      if (kind === 'join') {
-        sc.request({ '': ['audio', 'video'] })
-        const up = sc.newUpStream()
-        up.label = 'camera'
-        stream.getTracks().forEach(track => {
-          try {
-            up.pc.addTrack(track, stream)
-            console.log('Added track', track.kind)
-          } catch (err) {
-            console.error('addTrack failed', err)
-          }
-        })
-      }
-    }
-
-    sc.ondownstream = (streamObj: any) => {
-      console.log('ondownstream received, label=', streamObj.label)
-      streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
-        console.log('ondowntrack', _track?.kind)
-        if (remoteVideoRef.current && remoteStream) {
-          remoteVideoRef.current.srcObject = remoteStream
-        }
-      }
-    }
-
-    sc.onclose = () => console.log('Galene closed')
-    sc.onerror = (err: any) => console.error('Galene error', err)
-
-    console.log('Connecting to', endpoint)
-    sc.connect(endpoint)
-  }
-
-  function toggleMute() {
-    const tracks = localStreamRef.current?.getAudioTracks() || []
-    const next = !muted
-    tracks.forEach(t => (t.enabled = !next))
-    setMuted(next)
-  }
-
-  function toggleCamera() {
-    const tracks = localStreamRef.current?.getVideoTracks() || []
-    const next = !cameraOn
-    tracks.forEach(t => (t.enabled = next))
-    setCameraOn(next)
-  }
-
-  function endCall() {
-    const id = callId
-    const status = callStatus
-    mediaStartedRef.current = false
-    localStreamRef.current?.getTracks().forEach(t => t.stop())
-    scRef.current?.close()
-    setCallStatus('idle')
-    setCallId('')
-    if (id && (status === 'calling' || status === 'active')) {
-      postCallAction(id, 'cancel').catch(error => {
-        if (error instanceof CallUnavailableError) {
-          setNotice(error.message)
-          return
-        }
-        console.warn('cancel failed', error)
-      })
+      if (!res.ok) throw new Error('Could not start the call')
+      const data = (await res.json()) as { callId?: string }
+      if (!data.callId) throw new Error('Could not start the call')
+      setCallId(data.callId)
+      setPhase('calling')
+    } catch (err) {
+      setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'Could not start the call' })
+    } finally {
+      setStarting(false)
     }
   }
 
   async function acceptIncoming() {
-    const id = callId
-    if (!id) return
+    unlockCallAudio()
+    stopCallTone()
+    const res = await fetch(`/api/calls/${callIdRef.current}/accept`, { method: 'POST' })
+    if (!res.ok) {
+      setNotice({ tone: 'error', text: 'Could not accept the call' })
+      return
+    }
+    await goActive()
+  }
+
+  async function enableSound() {
+    unlockCallAudio()
+    const result = phaseRef.current === 'calling' ? await startRingback() : await startIncomingRing()
+    setRingBlocked(result === 'blocked')
     try {
-      await postCallAction(id, 'accept')
-      setNotice('')
-      setCallStatus('active')
-      await startMedia()
-    } catch (error) {
-      if (error instanceof CallUnavailableError) {
-        setCallStatus('idle')
-        setCallId('')
-        setNotice(error.message)
-        return
-      }
-      setNotice('Could not accept the call')
+      await remoteAudioRef.current?.play()
+      await remoteVideoRef.current?.play()
+      setNeedsTap(false)
+    } catch {
+      setNeedsTap(true)
     }
   }
 
-  async function rejectIncoming() {
-    const id = callId
-    if (!id) return
-    let unavailable: string | null = null
-    try {
-      await postCallAction(id, 'reject')
-    } catch (error) {
-      if (error instanceof CallUnavailableError) {
-        unavailable = error.message
-      } else {
-        setNotice('Could not decline the call')
-        return
-      }
-    }
-    setCallStatus('idle')
-    setCallId('')
-    setNotice(unavailable ?? '')
+  async function toggleMute() {
+    const next = !muted
+    mediaRef.current?.setMuted(next)
+    setMuted(next)
   }
 
-  if (!room) return <div className="container">Loading room...</div>
+  async function toggleCamera() {
+    if (!mediaRef.current || cameraBusy) return
+    setCameraBusy(true)
+    try {
+      await mediaRef.current.setCamera(!cameraOn)
+      setCameraOn(!cameraOn)
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Could not change the camera',
+      })
+    } finally {
+      setCameraBusy(false)
+    }
+  }
 
-  const shareCode = room.code || roomKey
+  async function copyLink() {
+    const link = `${window.location.origin}/c/${code}`
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setNotice({ tone: 'info', text: link })
+    }
+  }
+
+  function saveName(value: string) {
+    setDisplayName(value)
+    localStorage.setItem('displayName', value)
+  }
+
+  const summary: PresenceSummary = summarizePeers(peers)
+  const otherName = callerName || summary.name || 'Guest'
+
+  if (roomError) {
+    return (
+      <div className="call-screen">
+        <div className="stage">
+          <h1>Galene Call</h1>
+          <p className="sub">{roomError}</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!room) {
+    return (
+      <div className="call-screen">
+        <div className="stage">
+          <p className="sub">Loading room…</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="container" data-call-status={callStatus} data-call-id={callId}>
-      <h1>Room {shareCode}</h1>
-      <p>Share this link: <strong>{window.location.origin}/c/{shareCode}</strong></p>
-      <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-        Device: {deviceId || 'registering...'}
-        <span className="peer-status" role="status" data-presence={peer.status} data-peer-name={peer.name}>
-          {peer.status === 'unknown' ? '' : ` · ${peer.name ? `${peer.name} ` : ''}${peer.label}`}
-        </span>
-      </p>
-      {notice && <p className="call-notice" role="status" data-call-notice={notice}>{notice}</p>}
+    <div className={`call-screen phase-${phase}`}>
+      {notice && <div className={`banner ${notice.tone}`}>{notice.text}</div>}
 
-      {callStatus === 'idle' && (
-        <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.3rem', padding: '1rem 2.5rem', marginTop: '1rem' }}>
-          Call
-        </button>
-      )}
-
-      {callStatus === 'calling' && (
-        <div>
-          <p className="status-text calling">Calling…</p>
-          <button className="danger" data-action="cancel" onClick={endCall}>Cancel</button>
+      {phase === 'idle' && (
+        <div className="stage">
+          <p className="eyebrow">Room {code}</p>
+          <Avatar name={summary.name || displayName || 'Call'} large />
+          <h1>{presenceLabel(summary)}</h1>
+          <p className={`presence presence-${summary.status}`}>{presenceDetail(summary.status)}</p>
+          <label className="name-field">
+            <span>Your name</span>
+            <input
+              value={displayName}
+              maxLength={40}
+              placeholder="Your name"
+              onChange={(event) => saveName(event.target.value)}
+            />
+          </label>
+          <button className="text-button" onClick={() => void copyLink()}>
+            {copied ? 'Link copied' : 'Copy call link'}
+          </button>
+          <div className="dock dock-single">
+            <button className="round call" disabled={!deviceId || starting} onClick={() => void startCall()}>
+              <PhoneIcon />
+              <span>{starting ? 'Starting' : 'Call'}</span>
+            </button>
+          </div>
+          {!deviceId && <p className="sub">Registering this device…</p>}
         </div>
       )}
 
-      {callStatus === 'incoming' && (
-        <div>
-          <p className="status-text incoming">Incoming Call</p>
-          <div className="controls">
-            <button className="success" data-action="accept" onClick={acceptIncoming}>Accept</button>
-            <button className="danger" data-action="decline" onClick={rejectIncoming}>Reject</button>
+      {phase === 'calling' && (
+        <div className="stage">
+          <p className="eyebrow">Outgoing call</p>
+          <div className="pulse">
+            <Avatar name={otherName} large />
+          </div>
+          <h1>Calling {summary.name || 'them'}…</h1>
+          <p className="sub">Ringing</p>
+          {ringBlocked && (
+            <button className="text-button" onClick={() => void enableSound()}>
+              Tap to hear ringback
+            </button>
+          )}
+          <div className="dock dock-single">
+            <button className="round end" onClick={() => void leave('cancel', 'Call cancelled')}>
+              <EndIcon />
+              <span>Cancel</span>
+            </button>
           </div>
         </div>
       )}
 
-      {callStatus === 'active' && (
-        <div>
-          <div className="video-grid">
-            <div className="video-box">
-              <video ref={localVideoRef} autoPlay muted playsInline />
-              <span className="video-label">You</span>
-            </div>
-            <div className="video-box">
-              <video ref={remoteVideoRef} autoPlay playsInline />
-              <span className="video-label">Remote</span>
-            </div>
+      {phase === 'incoming' && (
+        <div className="stage">
+          <p className="eyebrow">Incoming call</p>
+          <div className="pulse incoming-pulse">
+            <Avatar name={otherName} large />
           </div>
-          <div className="controls">
-            <button className="secondary" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
-            <button className="secondary" onClick={toggleCamera}>{cameraOn ? 'Camera Off' : 'Camera On'}</button>
-            <button className="danger" data-action="hangup" onClick={endCall}>End Call</button>
+          <h1>{callerName || 'Someone'} is calling</h1>
+          <p className="sub">Galene Call</p>
+          {ringBlocked && (
+            <button className="text-button" onClick={() => void enableSound()}>
+              Tap to hear the ringtone
+            </button>
+          )}
+          <div className="dock">
+            <button className="round end" onClick={() => void leave('reject', 'Call declined')}>
+              <EndIcon />
+              <span>Decline</span>
+            </button>
+            <button className="round accept" onClick={() => void acceptIncoming()}>
+              <PhoneIcon />
+              <span>Accept</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {phase === 'active' && (
+        <div className="live">
+          <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline muted />
+          <audio ref={remoteAudioRef} autoPlay />
+          {!remoteVideoLive && (
+            <div className="remote-placeholder">
+              <Avatar name={otherName} large />
+              <p>{remoteStream ? 'Camera is off' : connectionLabel(mediaState)}</p>
+            </div>
+          )}
+          <div className="call-top">
+            <span className={`live-dot state-${mediaState}`} />
+            <span>{connectionLabel(mediaState)}</span>
+          </div>
+          {needsTap && (
+            <button className="tap-hear" onClick={() => void enableSound()}>
+              Tap to hear
+            </button>
+          )}
+          <div className={`pip ${cameraOn ? '' : 'is-off'}`}>
+            <video ref={localVideoRef} autoPlay muted playsInline className="mirror" />
+            {!cameraOn && <span>Camera off</span>}
+          </div>
+          <div className="dock">
+            <button className={`round ${muted ? 'is-active' : ''}`} onClick={() => void toggleMute()}>
+              {muted ? <MicOffIcon /> : <MicIcon />}
+              <span>{muted ? 'Unmute' : 'Mute'}</span>
+            </button>
+            <button
+              className={`round ${cameraOn ? '' : 'is-active'}`}
+              disabled={cameraBusy}
+              onClick={() => void toggleCamera()}
+            >
+              {cameraOn ? <CamIcon /> : <CamOffIcon />}
+              <span>{cameraOn ? 'Camera' : 'Camera off'}</span>
+            </button>
+            <button className="round end" onClick={() => void leave('end', 'Call ended')}>
+              <EndIcon />
+              <span>End</span>
+            </button>
           </div>
         </div>
       )}
@@ -474,11 +637,207 @@ export default function Room() {
   )
 }
 
-function urlBase64ToUint8Array(base64String: string) {
+function presenceDetail(status: PresenceSummary['status']): string {
+  switch (status) {
+    case 'online':
+      return 'Available for a call'
+    case 'incall':
+      return 'They are already in a call'
+    case 'offline':
+      return 'They will get a notification if they allowed them'
+    default:
+      return 'Share the link once. It stays the same for every call.'
+  }
+}
+
+function connectionLabel(state: string): string {
+  switch (state) {
+    case 'connected':
+    case 'completed':
+      return 'Connected'
+    case 'disconnected':
+      return 'Reconnecting…'
+    case 'failed':
+      return 'Connection failed'
+    case 'checking':
+    case 'new':
+      return 'Connecting media…'
+    case 'joined':
+      return 'Waiting for the other person…'
+    case 'connecting':
+      return 'Joining…'
+    default:
+      return 'Connecting…'
+  }
+}
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case 'rejected':
+      return 'Call declined'
+    case 'missed':
+      return 'No answer'
+    case 'cancelled':
+      return 'Call cancelled'
+    case 'ended':
+      return 'Call ended'
+    default:
+      return 'Call failed'
+  }
+}
+
+function Avatar({ name, large }: { name: string; large?: boolean }) {
+  const letter = (name.trim()[0] || '?').toUpperCase()
+  return <div className={`avatar ${large ? 'large' : ''}`}>{letter}</div>
+}
+
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M7 3h3l1.5 4-2 1.2a12 12 0 0 0 6.3 6.3L17 12.5 21 14v3a2 2 0 0 1-2.2 2A17 17 0 0 1 5 6.2 2 2 0 0 1 7 3z"
+      />
+    </svg>
+  )
+}
+
+function EndIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M4 15.5c3.2-2.6 6.5-3.5 8-3.5s4.8.9 8 3.5l-1.6 2c-2.4-1.6-4.6-2.2-6.4-2.2s-4 .6-6.4 2.2L4 15.5z"
+      />
+    </svg>
+  )
+}
+
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2z"
+      />
+    </svg>
+  )
+}
+
+function MicOffIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M4 4l16 16-1.4 1.4L15 18a7 7 0 0 1-3 1v3h-2v-3.1A7 7 0 0 1 5 12h2a5 5 0 0 0 5 5c.7 0 1.4-.1 2-.4l-1.6-1.6A3 3 0 0 1 9 12V9.8L4.6 5.4 4 4zm8-1a3 3 0 0 1 3 3v5c0 .3 0 .6-.1.9l1.6 1.6A5 5 0 0 0 19 11h-2a5 5 0 0 0-.5-2.3L19.4 6 18 4.6 13.4 9.2 12 7.8V6a3 3 0 0 0-3-3h1z"
+      />
+    </svg>
+  )
+}
+
+function CamIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M4 7h11a2 2 0 0 1 2 2v1.2l3-1.8v7.2l-3-1.8V15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" />
+    </svg>
+  )
+}
+
+function CamOffIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M3 5.3 4.4 4 20 19.6 18.6 21l-2.8-2.8H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.2L3 5.3zM15 9v2.2l2 2V8.4l3-1.8v7.2l-3-1.8v.4l2 2V18l-2.4-1.4A2 2 0 0 1 15 15v-.8l-2-2V15H8.8L7 13.2V15H6.8L4.6 12.8 6.2 11.2 15 9z"
+      />
+    </svg>
+  )
+}
+
+const registration = new Map<string, Promise<string>>()
+
+function registerOnce(code: string): Promise<string> {
+  const existing = registration.get(code)
+  if (existing) return existing
+  const pending = registerDevice(code)
+  registration.set(code, pending)
+  return pending
+}
+
+async function registerDevice(code: string, existingId?: string, name?: string): Promise<string> {
+  const storageKey = `galene-device-${code}`
+  const storedId = existingId || localStorage.getItem(storageKey) || ''
+  const displayName = name ?? (localStorage.getItem('displayName') || 'Guest')
+  let subscription: PushSubscription | null = null
+  try {
+    const reg = await waitForServiceWorker(3000)
+    if (reg && 'PushManager' in window) {
+      const vapidRes = await fetch('/api/vapid-public')
+      const body = (await vapidRes.json()) as { publicKey?: string }
+      if (body.publicKey) {
+        subscription = await reg.pushManager.getSubscription()
+        if (!subscription) {
+          try {
+            subscription = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(body.publicKey) as BufferSource,
+            })
+          } catch (err) {
+            console.warn('Push subscribe failed', err)
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Push setup failed', err)
+  }
+
+  try {
+    const res = await fetch('/api/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: storedId || undefined,
+        roomId: code,
+        name: displayName,
+        subscription,
+      }),
+    })
+    const data = (await res.json()) as { deviceId?: string }
+    if (data.deviceId) {
+      localStorage.setItem(storageKey, data.deviceId)
+      return data.deviceId
+    }
+  } catch (err) {
+    console.warn('Device registration failed', err)
+  }
+  const fallback = storedId || `local-${Date.now()}`
+  localStorage.setItem(storageKey, fallback)
+  return fallback
+}
+
+function waitForServiceWorker(ms: number): Promise<ServiceWorkerRegistration | null> {
+  if (!('serviceWorker' in navigator)) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(null), ms)
+    navigator.serviceWorker.ready.then(
+      (reg) => {
+        window.clearTimeout(timer)
+        resolve(reg)
+      },
+      () => {
+        window.clearTimeout(timer)
+        resolve(null)
+      },
+    )
+  })
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
   const rawData = window.atob(base64)
-  const outputArray = new Uint8Array(rawData.length)
-  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i)
-  return outputArray
+  const output = new Uint8Array(rawData.length)
+  for (let i = 0; i < rawData.length; ++i) output[i] = rawData.charCodeAt(i)
+  return output
 }

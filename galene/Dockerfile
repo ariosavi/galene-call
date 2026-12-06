@@ -21,4 +21,6 @@ RUN mkdir -p /app/groups /app/data
 
 EXPOSE 8443
 
-CMD ["./galene", "-http", ":8443", "-insecure"]
+# -udp-range with a single port multiplexes media onto 8443/udp so the
+# published port is enough. Without it Galene uses ephemeral UDP ports.
+CMD ["./galene", "-http", ":8443", "-insecure", "-udp-range", "8443"]
