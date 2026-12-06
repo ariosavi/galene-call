@@ -87,6 +87,15 @@ export function IconSwitchCamera({ size = 22 }: IconProps) {
   )
 }
 
+export function IconPlus({ size = 18 }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </Svg>
+  )
+}
+
 export function IconPerson({ size = 28 }: IconProps) {
   return (
     <Svg size={size}>

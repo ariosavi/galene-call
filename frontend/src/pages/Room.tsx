@@ -9,8 +9,19 @@ import {
 } from '../lib/galeneSession'
 import { useRingtone } from '../alerting/useRingtone'
 import { useVibration } from '../alerting/useVibration'
-import { DEVICE_ID_KEY, DEVICE_TOKEN_KEY, USER_ID_KEY, apiAuthHeaders, readUserId } from '../call/auth'
+import { apiAuthHeaders, readUserId } from '../call/auth'
+import {
+  applyOutputAttributes,
+  chooseAudioOutput,
+  isIOSUserAgent,
+  isMobileUserAgent,
+  setOutputDevice,
+  shouldUseLoudspeakerGraph,
+  startLoudspeakerGraph,
+  type LoudspeakerGraph,
+} from '../call/audioRoute'
 import { CallUnavailableError, getCall, parseCreatedCallId, parseIncomingPoll, postCallAction } from '../call/callApi'
+import { ensureDevice } from '../call/deviceRegistration'
 import { isLocalCaller } from '../call/localDevice'
 import { viewForCall } from '../call/callState'
 import { usePresence } from '../presence/usePresence'
@@ -20,9 +31,10 @@ import CallExperience from '../components/CallExperience'
 import type { ConnectionState } from '../components/VideoStage'
 import type { Presence } from '../components/PresenceBadge'
 import EndedScreen from '../components/EndedScreen'
-import JoinCallPrompt from '../components/JoinCallPrompt'
-import { callPathFromRoom } from '../contacts/model'
+import { callPathFromRoom, otherPartyName } from '../contacts/model'
+import { contactsStore } from '../contacts/store'
 import { useContactTitle } from '../hooks/useContacts'
+import { useDisplayName } from '../profile/displayName'
 
 type Phase = 'idle' | 'calling' | 'incoming' | 'active' | 'ended'
 type LeaveAction = 'cancel' | 'reject' | 'end' | 'none'
@@ -32,6 +44,7 @@ interface RoomInfo {
   id: string
   code: string
   name: string | null
+  creatorName: string | null
   url: string
   galeneGroup: string
 }
@@ -60,7 +73,7 @@ export default function Room() {
   const [roomError, setRoomError] = useState('')
   const [deviceId, setDeviceId] = useState('')
   const [userId, setUserId] = useState(readUserId)
-  const displayName = localStorage.getItem('displayName') || ''
+  const displayName = useDisplayName()
   const [phase, setPhase] = useState<Phase>('idle')
   const [callId, setCallId] = useState('')
   const [callerName, setCallerName] = useState('')
@@ -88,6 +101,7 @@ export default function Room() {
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const remoteAudioRef = useRef<HTMLAudioElement>(null)
+  const speakerRef = useRef<LoudspeakerGraph | null>(null)
 
   const contactTitle = useContactTitle(room?.id, room?.code || code)
 
@@ -112,7 +126,7 @@ export default function Room() {
     fetch(`/api/rooms/${code}`, { credentials: 'include', headers: apiAuthHeaders() })
       .then(async (res) => {
         if (!res.ok) throw new Error('not found')
-        return res.json() as Promise<RoomInfo & { galene_group?: string; link?: string }>
+        return res.json() as Promise<RoomInfo & { galene_group?: string; link?: string; creator_name?: string }>
       })
       .then((data) => {
         if (cancelled) return
@@ -120,6 +134,7 @@ export default function Room() {
           id: data.id,
           code: data.code ?? data.id,
           name: typeof data.name === 'string' ? data.name : null,
+          creatorName: typeof data.creator_name === 'string' ? data.creator_name : null,
           url: typeof data.url === 'string' ? data.url : typeof data.link === 'string' ? data.link : `/c/${data.code ?? data.id}`,
           galeneGroup: data.galeneGroup ?? data.galene_group ?? '',
         })
@@ -127,15 +142,33 @@ export default function Room() {
       .catch(() => {
         if (!cancelled) setRoomError('This call link is not valid.')
       })
-    void registerOnce(code).then((id) => {
-      if (cancelled || !id) return
-      setDeviceId(id)
+    return () => {
+      cancelled = true
+    }
+  }, [code])
+
+  useEffect(() => {
+    if (!code || !displayName) return
+    let cancelled = false
+    void ensureDevice(displayName, code).then((result) => {
+      if (cancelled || !result.id) return
+      setDeviceId(result.id)
       setUserId(readUserId())
     })
     return () => {
       cancelled = true
     }
-  }, [code])
+  }, [code, displayName])
+
+  useEffect(() => {
+    if (!room) return
+    contactsStore.adoptRoom({
+      id: room.id,
+      url: room.url,
+      name: room.name,
+      creatorName: room.creatorName,
+    })
+  }, [room])
 
   useEffect(() => {
     if (!roomIdParam || !room?.code) return
@@ -298,19 +331,59 @@ export default function Room() {
     if (video && video.srcObject !== remoteStream) {
       video.srcObject = remoteStream
       video.muted = true
+      video.playsInline = true
     }
-    if (audio && audio.srcObject !== remoteStream) audio.srcObject = remoteStream
-    if (!remoteStream) return
-    const play = async () => {
+    if (audio) {
+      if (audio.srcObject !== remoteStream) audio.srcObject = remoteStream
+      applyOutputAttributes(audio)
+    }
+    if (!remoteStream || !audio) return
+    let stopped = false
+    let graph: LoudspeakerGraph | null = null
+
+    const route = async () => {
+      let devices: MediaDeviceInfo[] = []
+      try {
+        devices = await navigator.mediaDevices.enumerateDevices()
+      } catch {
+        devices = []
+      }
+      if (stopped) return
+      const choice = chooseAudioOutput(devices)
+      const sunk = await setOutputDevice(audio, choice.deviceId)
+      if (stopped) return
+      graph?.stop()
+      const useGraph = shouldUseLoudspeakerGraph(choice, {
+        ios: isIOSUserAgent(navigator.userAgent),
+        mobile: isMobileUserAgent(navigator.userAgent),
+        sinkApplied: sunk,
+      })
+      graph = useGraph ? startLoudspeakerGraph(remoteStream) : null
+      if (stopped) {
+        graph?.stop()
+        return
+      }
+      audio.muted = useGraph
+      speakerRef.current = graph
       try {
         await video?.play()
-        await audio?.play()
-        setNeedsTap(false)
+        if (!audio.muted) await audio.play()
+        await graph?.resume()
+        if (!stopped) setNeedsTap(false)
       } catch {
-        setNeedsTap(true)
+        if (!stopped) setNeedsTap(true)
       }
     }
-    void play()
+
+    void route()
+    const onDeviceChange = () => { void route() }
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange)
+    return () => {
+      stopped = true
+      graph?.stop()
+      if (speakerRef.current === graph) speakerRef.current = null
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange)
+    }
   }, [remoteStream, phase])
 
   useEffect(() => {
@@ -356,7 +429,7 @@ export default function Room() {
       const call = await connectGalene({
         group,
         username: galeneUsername(id),
-        displayName: nameRef.current || 'Guest',
+        displayName: nameRef.current,
         localStream: stream,
         onEvent: onMediaEvent,
       })
@@ -415,7 +488,7 @@ export default function Room() {
   }
 
   async function startCall() {
-    if (!deviceId || !room || starting || phaseRef.current !== 'idle') return
+    if (!displayName.trim() || !deviceId || !room || starting || phaseRef.current !== 'idle') return
     setStarting(true)
     setNotice(null)
     setEnded(null)
@@ -462,6 +535,7 @@ export default function Room() {
 
   async function enableSound() {
     try {
+      await speakerRef.current?.resume()
       await remoteAudioRef.current?.play()
       await remoteVideoRef.current?.play()
       setNeedsTap(false)
@@ -521,7 +595,14 @@ export default function Room() {
   const presenceAttr = peer.status === 'in_call' || peer.status === 'online' || peer.status === 'offline'
     ? peer.status
     : 'offline'
-  const otherName = callerName || peer.name || contactTitle || 'Call'
+  const otherName = otherPartyName({
+    callerName,
+    peerName: peer.name,
+    contactTitle,
+    creatorName: room?.creatorName ?? '',
+    selfName: displayName,
+    code: room?.code || code || '',
+  })
   const sharePath = callPathFromRoom(
     room ? { url: room.url } : null,
     codeParam,
@@ -568,17 +649,9 @@ export default function Room() {
         />
       ) : (
         <>
-          <JoinCallPrompt
-            key={room.id}
-            roomId={room.id}
-            code={room.code || code || ''}
-            url={sharePath}
-            serverName={room.name}
-            paused={phase !== 'idle'}
-          />
           <CallExperience
             contactName={otherName}
-            callerName={callerName || peer.name || contactTitle || 'Someone'}
+            callerName={otherName}
             presence={shownPresence}
             shareUrl={shareUrl}
             deviceId={deviceId}
@@ -637,102 +710,4 @@ function statusLabel(status: string): string {
     default:
       return 'Call no longer available'
   }
-}
-
-const registration = new Map<string, Promise<string>>()
-
-function registerOnce(code: string): Promise<string> {
-  const existing = registration.get(code)
-  if (existing) return existing
-  const pending = registerDevice(code)
-  registration.set(code, pending)
-  return pending
-}
-
-async function registerDevice(code: string): Promise<string> {
-  const storageKey = `galene-device-${code}`
-  const storedId = localStorage.getItem(storageKey) || ''
-  const displayName = localStorage.getItem('displayName') || 'Guest'
-  let subscription: PushSubscription | null = null
-  try {
-    const reg = await waitForServiceWorker(3000)
-    if (reg && 'PushManager' in window) {
-      const vapidRes = await fetch('/api/vapid-public', { credentials: 'include' })
-      const body = (await vapidRes.json()) as { publicKey?: string }
-      if (body.publicKey) {
-        subscription = await reg.pushManager.getSubscription()
-        if (!subscription) {
-          try {
-            subscription = await reg.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(body.publicKey) as BufferSource,
-            })
-          } catch (err) {
-            console.warn('Push subscribe failed', err)
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('Push setup failed', err)
-  }
-
-  try {
-    const storedUser = readUserId()
-    const res = await fetch('/api/devices', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...apiAuthHeaders() },
-      body: JSON.stringify({
-        device_id: storedId || undefined,
-        deviceId: storedId || undefined,
-        user_id: storedUser || undefined,
-        room_id: code,
-        roomId: code,
-        name: displayName,
-        subscription,
-      }),
-    })
-    const data = (await res.json()) as { deviceId?: string; device_id?: string; user_id?: string; userId?: string; token?: string }
-    const newId = data.device_id || data.deviceId
-    const newUser = data.user_id || data.userId
-    if (newUser) localStorage.setItem(USER_ID_KEY, newUser)
-    if (data.token) localStorage.setItem(DEVICE_TOKEN_KEY, data.token)
-    if (newId) {
-      localStorage.setItem(storageKey, newId)
-      localStorage.setItem(DEVICE_ID_KEY, newId)
-      return newId
-    }
-  } catch (err) {
-    console.warn('Device registration failed', err)
-  }
-  const fallback = storedId || `local-${Date.now()}`
-  localStorage.setItem(storageKey, fallback)
-  return fallback
-}
-
-function waitForServiceWorker(ms: number): Promise<ServiceWorkerRegistration | null> {
-  if (!('serviceWorker' in navigator)) return Promise.resolve(null)
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(null), ms)
-    navigator.serviceWorker.ready.then(
-      (reg) => {
-        window.clearTimeout(timer)
-        resolve(reg)
-      },
-      () => {
-        window.clearTimeout(timer)
-        resolve(null)
-      },
-    )
-  })
-}
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
-  const rawData = window.atob(base64)
-  const output = new Uint8Array(rawData.length)
-  for (let i = 0; i < rawData.length; ++i) output[i] = rawData.charCodeAt(i)
-  return output
 }

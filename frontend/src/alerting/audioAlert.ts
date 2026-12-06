@@ -12,13 +12,13 @@ interface AlertDeps {
   AudioContext?: typeof AudioContext
 }
 
-const RING_PERIOD_MS = 2000
+const RING_PERIOD_MS = 3400
 const RINGBACK_PERIOD_MS = 6000
 
 /**
  * Schedules tones on the AudioContext clock.
- * Ringtone: two short beeps, then a rest (period 2s).
- * Ringback: North-American dual tone, 2s on / 4s off.
+ * Ringtone: two soft chimes (C5, then E5), then a rest.
+ * Ringback: a quieter 440+480 Hz tone, 1.5s on / 4.5s off.
  * Nothing is scheduled until the context is running, so a suspended
  * autoplay state does not burn the pattern in the past.
  */
@@ -49,12 +49,12 @@ export function createAudioAlert(deps: AlertDeps = {}): AudioAlert {
   function schedule(audio: AudioContext, next: AlertKind) {
     const start = audio.currentTime
     if (next === 'ringtone') {
-      tone(audio, 440, start, 0.18)
-      tone(audio, 480, start + 0.26, 0.18)
+      chime(audio, 523.25, start, 0.42, 0.09)
+      chime(audio, 659.25, start + 0.55, 0.62, 0.075)
       return
     }
-    tone(audio, 440, start, 2)
-    tone(audio, 480, start, 2)
+    voice(audio, 440, start, 1.5, 0.045)
+    voice(audio, 480, start, 1.5, 0.035)
   }
 
   async function playIfRunning() {
@@ -120,19 +120,24 @@ export function createAudioAlert(deps: AlertDeps = {}): AudioAlert {
   }
 }
 
-function tone(audio: AudioContext, frequency: number, start: number, duration: number) {
+function chime(audio: AudioContext, frequency: number, start: number, duration: number, peak: number) {
+  voice(audio, frequency, start, duration, peak)
+  voice(audio, frequency * 2, start, duration, peak * 0.28)
+}
+
+function voice(audio: AudioContext, frequency: number, start: number, duration: number, peak: number) {
   const osc = audio.createOscillator()
   const gain = audio.createGain()
   osc.type = 'sine'
   osc.frequency.setValueAtTime(frequency, start)
   gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.exponentialRampToValueAtTime(0.12, start + 0.02)
+  gain.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), start + 0.04)
   const end = start + duration
-  gain.gain.exponentialRampToValueAtTime(0.0001, Math.max(end, start + 0.03))
+  gain.gain.exponentialRampToValueAtTime(0.0001, Math.max(end, start + 0.08))
   osc.connect(gain)
   gain.connect(audio.destination)
   osc.start(start)
-  osc.stop(end + 0.02)
+  osc.stop(end + 0.03)
 }
 
 export const RING_PERIOD = RING_PERIOD_MS

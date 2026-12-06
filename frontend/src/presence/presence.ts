@@ -161,3 +161,47 @@ export function startPresence(options: {
     },
   }
 }
+
+/**
+ * Heartbeat while the app is open and the tab is visible. The room page
+ * still runs its own presence loop; this covers the contacts list, so the
+ * other person can see online / offline without the call screen staying open.
+ * Hidden tabs pause, and last_seen ages out into offline.
+ */
+export function startAppHeartbeat(options: {
+  deviceId: string
+  fetchImpl?: typeof fetch
+  heartbeatMs?: number
+  visibility?: VisibilitySource
+}): { stop: () => void } {
+  if (!options.deviceId) return { stop() {} }
+  const fetchImpl = options.fetchImpl ?? fetch
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS
+  const visibility = options.visibility ?? document
+  let stopped = false
+  let timer: ReturnType<typeof setInterval> | null = null
+
+  const beat = () => {
+    if (stopped || visibility.visibilityState === 'hidden') return
+    sendHeartbeat(options.deviceId, fetchImpl).catch(() => {})
+  }
+  const arm = () => {
+    if (timer !== null) {
+      clearInterval(timer)
+      timer = null
+    }
+    if (stopped || visibility.visibilityState === 'hidden') return
+    beat()
+    timer = setInterval(beat, heartbeatMs)
+  }
+  const onVisible = () => arm()
+  visibility.addEventListener('visibilitychange', onVisible)
+  arm()
+  return {
+    stop() {
+      stopped = true
+      if (timer !== null) clearInterval(timer)
+      visibility.removeEventListener('visibilitychange', onVisible)
+    },
+  }
+}

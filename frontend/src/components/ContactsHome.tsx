@@ -1,86 +1,63 @@
 import Brand from './Brand'
-import NewContactForm from './NewContactForm'
 import ContactsList, { type ContactListItem } from './ContactsList'
+import { IconPlus } from './icons'
 
 type Props = {
   selfName: string
-  onSelfNameChange: (value: string) => void
-  onSelfNameBlur: () => void
-  contactName: string
-  onContactNameChange: (value: string) => void
-  onCreate: () => void
-  submitting?: boolean
-  error?: string
-  fieldError?: string
+  onEditName?: () => void
+  onNewContact: () => void
+  creating?: boolean
   contacts: ContactListItem[]
   onSelect: (id: string) => void
   onRename?: (id: string) => void
   onRemove?: (id: string) => void
-  confirmingId?: string | null
-  onConfirmRemove?: (id: string) => void
-  onCancelRemove?: () => void
+  highlightId?: string | null
 }
 
 export default function ContactsHome({
   selfName,
-  onSelfNameChange,
-  onSelfNameBlur,
-  contactName,
-  onContactNameChange,
-  onCreate,
-  submitting = false,
-  error,
-  fieldError,
+  onEditName,
+  onNewContact,
+  creating = false,
   contacts,
   onSelect,
   onRename,
   onRemove,
-  confirmingId,
-  onConfirmRemove,
-  onCancelRemove,
+  highlightId,
 }: Props) {
   return (
     <div className="home">
       <header className="topbar">
         <Brand asHeading subtitle="Private 1-to-1 calls" />
+        {selfName && onEditName ? (
+          <button type="button" className="profile-chip" onClick={onEditName}>
+            <span className="profile-chip__name">{selfName}</span>
+          </button>
+        ) : null}
       </header>
       <main className="home__main">
-        <div className="field">
-          <label htmlFor="self-name">Your name</label>
-          <input
-            id="self-name"
-            name="self-name"
-            value={selfName}
-            onChange={(event) => onSelfNameChange(event.target.value)}
-            onBlur={onSelfNameBlur}
-            maxLength={40}
-            placeholder="How you appear"
-            autoComplete="nickname"
-            enterKeyHint="done"
-          />
-          <p className="hint">Saved on this device and used when you join a call.</p>
-        </div>
-        <NewContactForm
-          name={contactName}
-          onNameChange={onContactNameChange}
-          onSubmit={onCreate}
-          submitting={submitting}
-          error={error}
-          fieldError={fieldError}
-        />
         <section className="home__contacts" aria-labelledby="contacts-heading">
           <div className="section-head">
             <h2 id="contacts-heading">Contacts</h2>
-            <span className="section-head__count">{contacts.length}</span>
+            <div className="section-head__actions">
+              <span className="section-head__count">{contacts.length}</span>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={onNewContact}
+                disabled={creating || !selfName}
+              >
+                <IconPlus />
+                {creating ? 'Creating…' : 'New contact'}
+              </button>
+            </div>
           </div>
           <ContactsList
             contacts={contacts}
             onSelect={onSelect}
             onRename={onRename}
             onRemove={onRemove}
-            confirmingId={confirmingId}
-            onConfirmRemove={onConfirmRemove}
-            onCancelRemove={onCancelRemove}
+            highlightId={highlightId}
           />
         </section>
       </main>

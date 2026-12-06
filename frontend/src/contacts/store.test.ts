@@ -15,90 +15,67 @@ function titles(store: ReturnType<typeof createContactsStore>): string[] {
 }
 
 describe('contacts store', () => {
-  it('creates a named call and keeps the name when the server omits it', async () => {
+  it('creates a contact without a name and does not title it with the creator', async () => {
     let body = ''
     const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       body = String(init?.body ?? '')
-      return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345' })
+      return jsonResponse({
+        id: 'abc12345',
+        code: 'abc12345',
+        link: '/c/abc12345',
+        name: null,
+        creator_name: 'Mostafa',
+      })
     })
     const storage = createMemoryStorage()
     const store = createContactsStore({ storage, fetchFn, now: () => '2026-04-01T00:00:00.000Z' })
 
-    const created = await store.createContact('  Ada  ')
+    const created = await store.createContact()
 
-    expect(JSON.parse(body)).toEqual({ name: 'Ada' })
+    expect(JSON.parse(body)).toEqual({})
     expect(fetchFn.mock.calls[0][1]).toMatchObject({ credentials: 'include' })
     expect(created).toMatchObject({ id: 'abc12345', code: 'abc12345', url: '/c/abc12345' })
-    expect(titles(store)).toEqual(['Ada'])
-    expect(storage.getItem(CONTACTS_STORAGE_KEY)).toContain('"serverName":"Ada"')
-  })
-
-  it('omits the name when the field is blank', async () => {
-    let body = ''
-    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      body = String(init?.body ?? '')
-      return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345' })
+    expect(visibleContacts(store.getSnapshot(), 'Mostafa')[0]).toMatchObject({
+      title: 'New contact',
+      subtitle: 'Waiting for someone to join · Apr 1',
     })
-    const store = createContactsStore({ storage: createMemoryStorage(), fetchFn })
-    await store.createContact('   ')
-    expect(JSON.parse(body)).toEqual({})
-    expect(titles(store)).toEqual(['abc12345'])
+    expect(storage.getItem(CONTACTS_STORAGE_KEY)).toContain('"creatorName":"Mostafa"')
   })
 
-  it('renames on the server, and falls back locally on a network error or 404', async () => {
-    const storage = createMemoryStorage()
+  it('renames only on this device and can clear back to the peer name', async () => {
+    const calls: string[] = []
     const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url === '/api/rooms' && init?.method === 'POST') {
-        return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345', name: 'Ada' })
+      calls.push(`${init?.method ?? 'GET'} ${String(input)}`)
+      if (init?.method === 'POST') {
+        return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345', creator_name: 'Mostafa' })
       }
-      if (init?.method === 'PATCH' && url === '/api/rooms/abc12345') {
-        return jsonResponse({ name: 'Bea' })
+      if (String(input) === '/api/me/rooms') {
+        return jsonResponse([{
+          id: 'abc12345',
+          name: 'Ali',
+          creator_name: 'Mostafa',
+          url: '/c/abc12345',
+          role: 'creator',
+          last_activity: '2026-04-01T00:00:00.000Z',
+          peer: { user_id: 'u', name: 'Sara', status: 'online', last_seen: null },
+        }])
       }
-      return jsonResponse({}, 404)
+      return jsonResponse({}, 500)
     })
-    const store = createContactsStore({ storage, fetchFn, now: () => '2026-04-01T00:00:00.000Z' })
-    await store.createContact('Ada')
+    const store = createContactsStore({ storage: createMemoryStorage(), fetchFn, now: () => '2026-04-01T00:00:00.000Z' })
+    await store.createContact()
+    expect(await store.renameContact('abc12345', '  Mum ')).toBe('local')
+    expect(titles(store)).toEqual(['Mum'])
+    expect(calls).toEqual(['POST /api/rooms'])
 
-    expect(await store.renameContact('abc12345', '  Bea ')).toBe('saved')
-    expect(titles(store)).toEqual(['Bea'])
-
-    fetchFn.mockImplementation(async () => {
-      throw new TypeError('offline')
+    await store.syncFromServer()
+    expect(visibleContacts(store.getSnapshot(), 'Mostafa')[0]).toMatchObject({
+      title: 'Mum',
+      subtitle: 'Sara',
     })
-    expect(await store.renameContact('abc12345', 'Cara')).toBe('local')
-    expect(titles(store)).toEqual(['Cara'])
 
-    fetchFn.mockImplementation(async () => jsonResponse({ error: 'missing' }, 404))
-    expect(await store.renameContact('abc12345', 'Dee')).toBe('local')
-    expect(titles(store)).toEqual(['Dee'])
-  })
-
-  it('does not keep a rejected name', async () => {
-    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PATCH') return jsonResponse({ error: 'bad' }, 400)
-      return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345', name: 'Ada' })
-    })
-    const store = createContactsStore({ storage: createMemoryStorage(), fetchFn })
-    await store.createContact('Ada')
-    await expect(store.renameContact('abc12345', 'nope')).rejects.toThrow('That name could not be saved.')
-    expect(titles(store)).toEqual(['Ada'])
-  })
-
-  it('clears a name with a blank patch and falls back to the link', async () => {
-    let body = ''
-    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PATCH') {
-        body = String(init.body ?? '')
-        return jsonResponse({ id: 'abc12345', name: null })
-      }
-      return jsonResponse({ id: 'abc12345', code: 'abc12345', link: '/c/abc12345', name: 'Ada' })
-    })
-    const store = createContactsStore({ storage: createMemoryStorage(), fetchFn })
-    await store.createContact('Ada')
-    expect(await store.renameContact('abc12345', '   ')).toBe('saved')
-    expect(JSON.parse(body)).toEqual({ name: '' })
-    expect(titles(store)).toEqual(['abc12345'])
+    expect(await store.renameContact('abc12345', '   ')).toBe('local')
+    expect(visibleContacts(store.getSnapshot(), 'Mostafa')[0].title).toBe('Sara')
   })
 
   it('hides a removed contact on this device even when the server still lists it', async () => {
@@ -120,8 +97,8 @@ describe('contacts store', () => {
     const store = createContactsStore({ storage: createMemoryStorage(), fetchFn })
     await store.syncFromServer()
     expect(visibleContacts(store.getSnapshot())[0]).toMatchObject({
-      title: 'Ada',
-      subtitle: 'Bea',
+      title: 'Bea',
+      subtitle: 'abc12345',
       status: 'online',
     })
 
@@ -153,7 +130,8 @@ describe('contacts store', () => {
       return jsonResponse({}, 404)
     })
     const store = createContactsStore({ storage: createMemoryStorage(), fetchFn, now: () => '2026-05-03T00:00:00.000Z' })
-    expect(store.adoptRoom({ id: 'joined-1', url: '/c/joined-1', name: null }).needsName).toBe(true)
+    store.adoptRoom({ id: 'joined-1', url: '/c/joined-1', name: 'Ali', creatorName: 'Mostafa' })
+    expect(titles(store)).toEqual(['Mostafa'])
     await store.renameContact('joined-1', 'Sam')
 
     paths.length = 0
@@ -171,29 +149,28 @@ describe('contacts store', () => {
     ])
   })
 
-  it('leaves the name unset when the prompt is dismissed, so a peer name can show later', async () => {
+  it('shows the creator display name to the joiner, then the peer name after sync', async () => {
     const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/api/me/rooms') {
         return jsonResponse([{
           id: 'joined-1',
-          name: null,
+          name: 'Ali',
+          creator_name: 'Mostafa',
           url: '/c/joined-1',
           role: 'joined',
           last_activity: '2026-05-04T00:00:00.000Z',
-          peer: { user_id: 'u', name: 'Bea', status: 'online', last_seen: null },
+          peer: { user_id: 'u', name: 'Mostafa', status: 'online', last_seen: null },
         }])
       }
       return jsonResponse({}, 404)
     })
     const store = createContactsStore({ storage: createMemoryStorage(), fetchFn, now: () => '2026-05-03T00:00:00.000Z' })
-    expect(store.adoptRoom({ id: 'joined-1', url: '/c/joined-1', name: null }).needsName).toBe(true)
-    store.dismissNamePrompt('joined-1')
-    expect(store.adoptRoom({ id: 'joined-1', url: '/c/joined-1', name: null }).needsName).toBe(false)
-    expect(titles(store)).toEqual(['joined-1'])
+    store.adoptRoom({ id: 'joined-1', url: '/c/joined-1', name: 'Ali', creatorName: 'Mostafa' })
+    expect(visibleContacts(store.getSnapshot(), 'Ali')[0].title).toBe('Mostafa')
 
     await store.syncFromServer()
-    expect(visibleContacts(store.getSnapshot())[0]).toMatchObject({
-      title: 'Bea',
+    expect(visibleContacts(store.getSnapshot(), 'Ali')[0]).toMatchObject({
+      title: 'Mostafa',
       status: 'online',
       subtitle: 'joined-1',
     })
@@ -222,9 +199,9 @@ describe('contacts store', () => {
       throw new TypeError('offline')
     })
     const store = createContactsStore({ storage: createMemoryStorage(), fetchFn })
-    await store.createContact('Ada')
+    await store.createContact()
     await store.syncFromServer()
-    expect(titles(store)).toEqual(['Ada'])
+    expect(titles(store)).toEqual(['New contact'])
   })
 
   it('loads a previously saved list', () => {
@@ -237,9 +214,11 @@ describe('contacts store', () => {
           url: '/c/abc12345',
           role: 'joined',
           lastActivity: '2026-01-01T00:00:00.000Z',
-          serverName: 'Ada',
+          serverName: 'Ali',
           pendingName: null,
           peer: null,
+          creatorName: 'Ada',
+          localName: null,
           synced: false,
         }],
       }),

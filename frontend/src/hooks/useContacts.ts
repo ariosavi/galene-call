@@ -2,8 +2,10 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { contactsStore } from '../contacts/store'
 import { titleFor, visibleContacts } from '../contacts/model'
 import { CONTACTS_POLL_MS } from '../contacts/types'
+import { useDisplayName } from '../profile/displayName'
 
 export function useContacts(options?: { poll?: boolean }) {
+  const selfName = useDisplayName()
   const poll = options?.poll === true
   const snapshot = useSyncExternalStore(
     contactsStore.subscribe,
@@ -32,7 +34,7 @@ export function useContacts(options?: { poll?: boolean }) {
   }, [poll])
 
   return {
-    contacts: visibleContacts(snapshot),
+    contacts: visibleContacts(snapshot, selfName),
     createContact: contactsStore.createContact,
     renameContact: contactsStore.renameContact,
     removeContact: contactsStore.removeContact,
@@ -40,10 +42,11 @@ export function useContacts(options?: { poll?: boolean }) {
 }
 
 export function useContactTitle(id: string | undefined, code: string | undefined): string {
+  const selfName = useDisplayName()
   const snapshot = useSyncExternalStore(
     contactsStore.subscribe,
     contactsStore.getSnapshot,
     contactsStore.getSnapshot,
   )
-  return titleFor(snapshot, id, code)
+  return titleFor(snapshot, id, code, selfName)
 }

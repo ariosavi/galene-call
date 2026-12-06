@@ -105,6 +105,7 @@ describe('Room alerting and presence', () => {
   let acceptStatus = 200
 
   beforeEach(() => {
+    localStorage.setItem('displayName', 'Ada')
     requests.length = 0
     acceptStatus = 200
     FakeContext.instances = []
@@ -141,6 +142,7 @@ describe('Room alerting and presence', () => {
 
   afterEach(() => {
     cleanup()
+    localStorage.clear()
     vi.unstubAllGlobals()
   })
 
@@ -153,7 +155,7 @@ describe('Room alerting and presence', () => {
     })
     await waitFor(() => {
       const tones = FakeContext.instances.flatMap(ctx => ctx.oscillators)
-      expect(tones.map(tone => tone.frequency)).toEqual([440, 480])
+      expect(tones.map(tone => tone.frequency)).toEqual([523.25, 1046.5, 659.25, 1318.5])
     })
     expect(navigator.vibrate).toHaveBeenCalledWith(RING_VIBRATE_PATTERN)
     expect(FakeContext.instances[0].resume).toHaveBeenCalled()
@@ -214,7 +216,7 @@ describe('Room alerting and presence', () => {
       expect(document.querySelector('[data-call-status="calling"]')).not.toBeNull()
       const tones = FakeContext.instances.flatMap(ctx => ctx.oscillators)
       expect(tones.length).toBeGreaterThanOrEqual(2)
-      expect(tones[0].stop - tones[0].start).toBeCloseTo(2.02)
+      expect(tones[0].stop - tones[0].start).toBeCloseTo(1.53)
     })
     fireEvent.click(document.querySelector('[data-action="cancel"]') as HTMLButtonElement)
     await waitFor(() => {

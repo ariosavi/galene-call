@@ -140,6 +140,67 @@ func TestPresenceAndRoomList(t *testing.T) {
 	}
 }
 
+func TestNamesAndPresenceFollowDisplayNames(t *testing.T) {
+	app, _ := newTestApp(t)
+	now := fixedNow()
+	app.setNow(func() time.Time { return now })
+
+	mostafa := app.register(t, "Mostafa", "", "")
+	room := app.createNamedRoom(t, mostafa.token, "")
+	if room.Name != nil || room.CreatorName == nil || *room.CreatorName != "Mostafa" {
+		t.Fatalf("created name=%v creator=%v", room.Name, room.CreatorName)
+	}
+
+	ali := app.register(t, "Ali", "", room.ID)
+	rr := app.do(http.MethodGet, "/api/rooms/"+room.Code, ali.token, nil)
+	if rr.Code != http.StatusOK || decode(t, rr)["creator_name"] != "Mostafa" || decode(t, rr)["name"] != nil {
+		t.Fatalf("shared link: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = app.do(http.MethodGet, "/api/me/rooms", ali.token, nil)
+	item := decodeList(t, rr)[0]
+	if item["creator_name"] != "Mostafa" || item["name"] != nil {
+		t.Fatalf("ali list: %s", rr.Body.String())
+	}
+	if item["peer"].(map[string]any)["name"] != "Mostafa" || item["peer"].(map[string]any)["status"] != presenceOnline {
+		t.Fatalf("ali peer: %s", rr.Body.String())
+	}
+
+	rr = app.do(http.MethodGet, "/api/me/rooms", mostafa.token, nil)
+	peer := decodeList(t, rr)[0]["peer"].(map[string]any)
+	if peer["name"] != "Ali" || peer["status"] != presenceOnline {
+		t.Fatalf("mostafa peer: %#v", peer)
+	}
+
+	// A room label is not the other person's name.
+	rr = app.do(http.MethodPatch, "/api/rooms/"+room.ID, mostafa.token, map[string]string{"name": "Not Ali"})
+	if rr.Code != http.StatusOK {
+		t.Fatal(rr.Body.String())
+	}
+	rr = app.do(http.MethodGet, "/api/me/rooms", ali.token, nil)
+	item = decodeList(t, rr)[0]
+	if item["creator_name"] != "Mostafa" || item["peer"].(map[string]any)["name"] != "Mostafa" {
+		t.Fatalf("label must not replace the creator's display name: %s", rr.Body.String())
+	}
+
+	// Heartbeats are not tied to the room page. After last_seen ages out,
+	// a heartbeat alone brings that person back online for the other side.
+	now = now.Add(61 * time.Second)
+	rr = app.do(http.MethodGet, "/api/me/rooms", mostafa.token, nil)
+	if decodeList(t, rr)[0]["peer"].(map[string]any)["status"] != presenceOffline {
+		t.Fatalf("ali offline without a heartbeat: %s", rr.Body.String())
+	}
+	rr = app.do(http.MethodPost, "/api/devices/"+ali.device+"/heartbeat", ali.token, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("heartbeat: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = app.do(http.MethodGet, "/api/me/rooms", mostafa.token, nil)
+	peer = decodeList(t, rr)[0]["peer"].(map[string]any)
+	if peer["name"] != "Ali" || peer["status"] != presenceOnline {
+		t.Fatalf("ali online after heartbeat: %#v", peer)
+	}
+}
+
 func TestRoomNameMembershipAndOrder(t *testing.T) {
 	app, _ := newTestApp(t)
 	now := fixedNow()

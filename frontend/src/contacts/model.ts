@@ -109,14 +109,60 @@ export function resolvedName(contact: { pendingName: string | null, serverName: 
   return contact.pendingName || contact.serverName
 }
 
-export function toView(contact: StoredContact): ContactView {
+export const NEW_CONTACT_TITLE = 'New contact'
+export const WAITING_SUBTITLE = 'Waiting for someone to join'
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Stable short date (UTC) for the waiting subtitle. */
+export function formatContactDate(iso: string): string | null {
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return null
+  const date = new Date(time)
+  return `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`
+}
+
+function differentFromSelf(value: string, selfName: string): string {
+  const name = value.trim()
+  if (!name) return ''
+  if (selfName.trim() && name === selfName.trim()) return ''
+  return name
+}
+
+/**
+ * Contact title precedence (simple model):
+ * 1. Explicit local rename on this device (`localName`).
+ * 2. The other person's display name (`peer.name`).
+ * 3. For someone who opened a link, the creator's display name (`creatorName`).
+ * 4. For the creator, before anyone joins: "New contact".
+ * The shared room label (`serverName`) is never the title.
+ */
+export function toView(contact: StoredContact, selfName = ''): ContactView {
   const link = shortLink(contact.url)
-  const peerName = contact.peer?.name.trim() ?? ''
-  const named = resolvedName(contact) ?? ''
-  const title = named || peerName || link || 'Call'
+  const peerName = differentFromSelf(contact.peer?.name ?? '', selfName)
+  const creatorName = differentFromSelf(contact.creatorName ?? '', selfName)
+  const local = contact.localName?.trim() ?? ''
+  const dated = formatContactDate(contact.lastActivity)
+  const waiting = dated ? `${WAITING_SUBTITLE} · ${dated}` : WAITING_SUBTITLE
+
+  let title = link || 'Call'
   let subtitle: string | null = null
-  if (peerName && peerName !== title) subtitle = peerName
-  else if (link && link !== title) subtitle = link
+  if (local) {
+    title = local
+    if (peerName && peerName !== local) subtitle = peerName
+    else if (!peerName && contact.role === 'creator') subtitle = waiting
+    else if (link && link !== local) subtitle = link
+  } else if (peerName) {
+    title = peerName
+    subtitle = link && link !== peerName ? link : null
+  } else if (contact.role === 'joined' && creatorName) {
+    title = creatorName
+    subtitle = link && link !== creatorName ? link : null
+  } else if (contact.role === 'creator') {
+    title = NEW_CONTACT_TITLE
+    subtitle = waiting
+  }
+
   return {
     id: contact.id,
     url: contact.url,
@@ -124,18 +170,39 @@ export function toView(contact: StoredContact): ContactView {
     role: contact.role,
     title,
     name: resolvedName(contact),
+    localName: local || null,
     subtitle,
     status: contact.peer?.status ?? null,
     lastActivity: contact.lastActivity,
   }
 }
 
-export function titleFor(state: ContactsState, id: string | undefined, code: string | undefined): string {
+/** Name shown on a call screen. Skips this user's own name and empty placeholders. */
+export function otherPartyName(input: {
+  callerName?: string
+  peerName?: string
+  contactTitle?: string
+  creatorName?: string
+  selfName?: string
+  code?: string
+}): string {
+  const self = input.selfName?.trim() ?? ''
+  const code = input.code?.trim() ?? ''
+  const skip = new Set(['', 'Call', NEW_CONTACT_TITLE, self, code])
+  for (const candidate of [input.callerName, input.peerName, input.contactTitle, input.creatorName]) {
+    const value = (candidate ?? '').trim()
+    if (skip.has(value)) continue
+    return value
+  }
+  return NEW_CONTACT_TITLE
+}
+
+export function titleFor(state: ContactsState, id: string | undefined, code: string | undefined, selfName = ''): string {
   const match = state.contacts.find(contact => {
     if (id && contact.id === id) return true
     return Boolean(code) && codeFromUrl(contact.url) === code
   })
-  if (match) return toView(match).title
+  if (match) return toView(match, selfName).title
   if (code) return shortLink(`/c/${code}`)
   return 'Call'
 }
@@ -145,11 +212,11 @@ function activityTime(value: string): number {
   return Number.isNaN(time) ? 0 : time
 }
 
-export function visibleContacts(state: ContactsState): ContactView[] {
+export function visibleContacts(state: ContactsState, selfName = ''): ContactView[] {
   const hidden = new Set(state.hiddenIds)
   return state.contacts
     .filter(contact => !hidden.has(contact.id))
-    .map(toView)
+    .map(contact => toView(contact, selfName))
     .sort((a, b) => activityTime(b.lastActivity) - activityTime(a.lastActivity) || a.title.localeCompare(b.title))
 }
 
@@ -192,6 +259,8 @@ export function applyServerSnapshot(state: ContactsState, server: ServerContact[
       serverName: names.serverName,
       pendingName: names.pendingName,
       peer: remote.peer,
+      creatorName: remote.creatorName ?? local?.creatorName ?? null,
+      localName: local?.localName ?? null,
       synced: true,
       prompted: local?.prompted === true,
     })
@@ -249,9 +318,11 @@ function parseServerContact(value: unknown): ServerContact | null {
     ? item.last_activity
     : new Date(0).toISOString()
   const name = typeof item.name === 'string' ? normalizeContactName(item.name) : null
+  const creatorName = typeof item.creator_name === 'string' ? normalizeContactName(item.creator_name) : null
   return {
     id,
     name,
+    creatorName,
     url,
     role,
     lastActivity,
@@ -283,11 +354,13 @@ export function parseCreatedRoom(data: unknown, requestedName: string | null): C
   const name = Object.prototype.hasOwnProperty.call(body, 'name')
     ? (typeof body.name === 'string' ? normalizeContactName(body.name) : null)
     : requestedName
+  const creatorName = typeof body.creator_name === 'string' ? normalizeContactName(body.creator_name) : null
   return {
     id,
     code,
     url,
     name,
+    creatorName,
   }
 }
 
@@ -307,6 +380,8 @@ function parseStoredContact(value: unknown): StoredContact | null {
       ? ''
       : typeof item.pendingName === 'string' ? normalizeContactName(item.pendingName) : null,
     peer: parseStoredPeer(item.peer),
+    creatorName: typeof item.creatorName === 'string' ? normalizeContactName(item.creatorName) : null,
+    localName: typeof item.localName === 'string' ? normalizeContactName(item.localName) : null,
     synced: item.synced === true,
     prompted: item.prompted === true,
   }
