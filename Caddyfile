@@ -1,0 +1,13 @@
+{
+    email admin@galene-call.example
+}
+
+:80 {
+    reverse_proxy frontend:80
+}
+
+# Replace with your IP-based sslip domain after starting
+# Example: 63-177-228-216.sslip.io
+63-177-228-216.sslip.io {
+    reverse_proxy frontend:80
+}
