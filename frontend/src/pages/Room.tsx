@@ -1,5 +1,8 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
+import CallExperience from '../components/CallExperience'
+import type { Presence } from '../components/PresenceBadge'
+import { contactNameForCode } from '../contactStore'
 
 declare global {
   interface Window {
@@ -311,57 +314,40 @@ export default function Room() {
     setCallId('')
   }
 
-  if (!room) return <div className="container">Loading room...</div>
+  const savedName = code ? contactNameForCode(code) : null
+  const contactName = savedName || 'Contact'
+  // Display only. Presence fetching stays in the presence layer; until it
+  // supplies a value, an active call shows In call and everything else Offline.
+  const presence: Presence = callStatus === 'active' ? 'in-call' : 'offline'
+
+  if (!room) {
+    return (
+      <div className="screen screen--center">
+        <p className="eyebrow">Loading…</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="container">
-      <h1>Room {code}</h1>
-      <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
-      <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Device: {deviceId || 'registering...'}</p>
-
-      {callStatus === 'idle' && (
-        <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.3rem', padding: '1rem 2.5rem', marginTop: '1rem' }}>
-          Call
-        </button>
-      )}
-
-      {callStatus === 'calling' && (
-        <div>
-          <p className="status-text calling">Calling…</p>
-          <button className="danger" onClick={endCall}>Cancel</button>
-        </div>
-      )}
-
-      {callStatus === 'incoming' && (
-        <div>
-          <p className="status-text incoming">Incoming Call</p>
-          <div className="controls">
-            <button className="success" onClick={acceptIncoming}>Accept</button>
-            <button className="danger" onClick={rejectIncoming}>Reject</button>
-          </div>
-        </div>
-      )}
-
-      {callStatus === 'active' && (
-        <div>
-          <div className="video-grid">
-            <div className="video-box">
-              <video ref={localVideoRef} autoPlay muted playsInline />
-              <span className="video-label">You</span>
-            </div>
-            <div className="video-box">
-              <video ref={remoteVideoRef} autoPlay playsInline />
-              <span className="video-label">Remote</span>
-            </div>
-          </div>
-          <div className="controls">
-            <button className="secondary" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
-            <button className="secondary" onClick={toggleCamera}>{cameraOn ? 'Camera Off' : 'Camera On'}</button>
-            <button className="danger" onClick={endCall}>End Call</button>
-          </div>
-        </div>
-      )}
-    </div>
+    <CallExperience
+      contactName={contactName}
+      callerName={savedName || 'Someone'}
+      presence={presence}
+      shareUrl={`${window.location.origin}/c/${code}`}
+      deviceId={deviceId}
+      callReady={Boolean(deviceId)}
+      callStatus={callStatus}
+      muted={muted}
+      cameraOn={cameraOn}
+      localVideoRef={localVideoRef}
+      remoteVideoRef={remoteVideoRef}
+      onStartCall={startCall}
+      onCancel={endCall}
+      onAccept={acceptIncoming}
+      onDecline={rejectIncoming}
+      onToggleMute={toggleMute}
+      onToggleCamera={toggleCamera}
+    />
   )
 }
 

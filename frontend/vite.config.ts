@@ -14,8 +14,8 @@ export default defineConfig({
         name: 'Galene Call',
         short_name: 'GaleneCall',
         description: '1-to-1 voice and video calls with real ringing',
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        theme_color: '#0c0f12',
+        background_color: '#0c0f12',
         display: 'standalone',
         icons: [
           {
