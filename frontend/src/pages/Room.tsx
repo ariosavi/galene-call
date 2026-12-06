@@ -120,7 +120,6 @@ export default function Room() {
       return
     }
     const group = room.galeneGroup
-    // Use proxied path so it works on the same origin
     const statusRes = await fetch(`/galene/group/${group}/.status`)
     if (!statusRes.ok) {
       console.error('Could not get Galene group status', statusRes.status)
@@ -143,7 +142,7 @@ export default function Room() {
     }
 
     sc.ondownstream = (streamObj: any) => {
-      streamObj.ondowntrack = (track: MediaStreamTrack, remoteStream: MediaStream) => {
+      streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = remoteStream
         }
