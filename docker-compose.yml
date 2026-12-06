@@ -1,0 +1,38 @@
+version: '3.8'
+
+services:
+  galene:
+    image: jech/galene:latest
+    ports:
+      - "8443:8443"
+    volumes:
+      - galene-data:/data
+    environment:
+      - GALENE_INSECURE=1
+    command: ["-http", ":8443"]
+
+  backend:
+    build: ./backend
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend:/app
+    environment:
+      - PORT=8080
+    depends_on:
+      - galene
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - VITE_GALENE_URL=https://localhost:8443
+    depends_on:
+      - backend
+
+volumes:
+  galene-data:
