@@ -2,5 +2,8 @@
 node_modules/
 dist/
 *.db
+data/
+backend/data/
+vapid.json
 .env
 .DS_Store

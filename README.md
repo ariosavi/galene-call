@@ -21,9 +21,12 @@ docker compose up --build -d
 ```
 - Frontend: http://localhost
 - Backend API: http://localhost:8080
-- Galene: https://localhost:8443
+- Galene (plain HTTP): http://localhost:8443
+- Galene built-in TURN: TCP and UDP port 1194
 
 Place Galene group JSON files in `galene-groups/` if you need pre-created rooms.
+
+Galene's `proxyURL` defaults to `http://localhost/galene/`. Set `GALENE_PROXY_URL` to the public URL of the `/galene/` proxy (for example `https://calls.example.com/galene/`), or set `PUBLIC_ORIGIN` to the site origin and the container entrypoint appends `/galene/`. The entrypoint rewrites `data/config.json` on each start. See [docs/api.md](docs/api.md#galene-and-deployment).
 
 ### Lightsail Testing (no domain, low memory)
 See [LIGHTSAIL.md](LIGHTSAIL.md) for a lightweight HTTP-only setup suitable for a 512 MB Lightsail instance.
@@ -41,6 +44,8 @@ go mod tidy
 go run main.go
 ```
 
+HTTP API: [docs/api.md](docs/api.md).
+
 #### Frontend
 ```bash
 cd frontend
@@ -50,13 +55,22 @@ npm run dev
 ```
 
 #### Galene
-Start Galene and ensure groups named `call-<code>` exist. The frontend connects to the URL in `VITE_GALENE_URL` (default `https://localhost:8443`).
+Start Galene and ensure groups named `call-<code>` exist. The backend writes those files into `GALENE_GROUPS_DIR` (default `/galene-groups`) when a room is created. Point Galene's `-groups` directory at the same folder.
 
-For full media integration, copy `static/protocol.js` from a Galene checkout into `frontend/public/protocol.js` and complete the `connectToGalene` function in `frontend/src/pages/Room.tsx` following the official client guide: https://galene.org/galene-client.html
+The browser does not open Galene's port directly. It uses the same origin:
+
+- WebSocket: `/galene/ws` (Galene's `/ws`)
+- Group status: `/galene/group/<name>/.status`
+
+`npm run dev` proxies `/galene` to `GALENE_PROXY_TARGET` (default `http://127.0.0.1:8443`). Production nginx does the same; see `frontend/nginx.conf`. The proxy must forward the browser's `Host` header. Galene rejects the websocket when that host does not match the page `Origin`.
+
+### Media ports
+
+Compose publishes Galene HTTP on TCP 8443 and the RTP mux on UDP 8443 (`-udp-range 8443`). Forward UDP 8443 on the firewall. Built-in TURN is `GALENE_TURN_ADDRESS` (default `auto`, port 1194). In Docker set it to `PUBLIC_IP:1194`. `GET /api/ice-servers` is STUN unless `TURN_URLS` is set; it does not replace Galene's `joined` ICE list. See [docs/media.md](docs/media.md).
 
 ## How to Use (Phase 1)
 
-1. Open the app and click **Create Call Room**.
+1. Open the app and click **Create contact**.
 2. Share the generated link (`/c/<code>`) with the other person (once).
 3. Both users open the link and allow notifications + camera/microphone.
 4. One user clicks **Call**.
@@ -212,7 +226,7 @@ Rejected or insufficient approaches:
 ## Product Workflow
 
 ### Creating the Fixed Link
-1. On day one, user A clicks "Create call room"
+1. On day one, user A clicks "Create contact"
 2. The system creates a fixed link, e.g. `https://app.example.com/c/a8f3k2`
 3. Behind the scenes this link is mapped to a Galene room
 4. A sends the link to B (only the first time, via any channel)
@@ -254,7 +268,7 @@ Final states:
 | Call experience    | Phone-like: Ring + Accept/Reject              |
 | Platform           | Web + mobile browser as PWA                   |
 | Authentication v1  | Lightweight: simple name/identifier + fixed link |
-| Online status      | Separate phase                                |
+| Online status      | Heartbeats on the call backend (online / in a call / offline) |
 | Text chat          | Separate phase                                |
 | Screen sharing     | Separate phase                                |
 | Recording          | Separate phase                                |
@@ -272,9 +286,7 @@ Final states:
 - States: Missed / Rejected / Cancelled / Failed
 
 ### Phase 2 — Online Status
-- Online
-- In call
-- Offline
+Implemented. Each open room page heartbeats `POST /api/presence` every 8 seconds. `GET /api/rooms/{code}/presence` reports the other device as `online`, `incall`, or `offline` (no heartbeat for 20 seconds). See `backend/README.md`.
 
 ### Phase 3 — Text Chat
 

@@ -15,10 +15,14 @@ WORKDIR /app
 
 COPY --from=builder /galene /app/galene
 COPY --from=builder /src/static /app/static
-COPY config.json /app/data/config.json
+COPY entrypoint.sh /app/entrypoint.sh
 
-RUN mkdir -p /app/groups /app/data
+RUN chmod +x /app/entrypoint.sh \
+	&& mkdir -p /app/groups /app/data
 
-EXPOSE 8443
+EXPOSE 8443/tcp
+EXPOSE 8443/udp
+EXPOSE 1194/tcp
+EXPOSE 1194/udp
 
-CMD ["./galene", "-http", ":8443", "-insecure"]
+ENTRYPOINT ["/app/entrypoint.sh"]

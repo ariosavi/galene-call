@@ -18,7 +18,22 @@ services:
     build:
       context: ./galene
     ports:
-      - "8443:8443"
+      - "8443:8443/tcp"
+      # RTP mux. The entrypoint passes -udp-range 8443 unless GALENE_UDP_RANGE is set.
+      - "8443:8443/udp"
+      # Built-in TURN (-turn auto). Clients connect here directly, not via the HTTP proxy.
+      # Keep host and container port 1194: Galene advertises the port it listens on.
+      - "1194:1194/tcp"
+      - "1194:1194/udp"
+    environment:
+      # Full URL Galene is reached at, including the /galene/ path. Overrides PUBLIC_ORIGIN.
+      - GALENE_PROXY_URL=${GALENE_PROXY_URL:-}
+      # Site origin with no path, for example https://calls.example.com.
+      # The entrypoint appends /galene/ to that origin.
+      - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+      # auto (default) listens on :1194. Set empty to disable. Or PUBLIC_IP:1194 behind NAT.
+      - GALENE_TURN_ADDRESS=${GALENE_TURN_ADDRESS-auto}
+      - GALENE_UDP_RANGE=${GALENE_UDP_RANGE:-8443}
     volumes:
       - galene-data:/app/data
       - ./galene-groups:/app/groups
@@ -31,6 +46,7 @@ services:
       - "8080:8080"
     environment:
       - PORT=8080
+      - DATA_DIR=/app/data
       - GALENE_GROUPS_DIR=/galene-groups
     volumes:
       - backend-data:/app/data
@@ -44,6 +60,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
+        # Unused by the client. Media is reached at /galene/ws on the page origin.
         - VITE_GALENE_URL=http://localhost:8443
     expose:
       - "80"
