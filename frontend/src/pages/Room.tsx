@@ -25,15 +25,25 @@ export default function Room() {
   }, [code])
 
   const registerDevice = useCallback(async () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      console.warn('Push not supported')
+      return
+    }
     try {
       const reg = await navigator.serviceWorker.ready
       const vapidRes = await fetch('/api/vapid-public')
       const { publicKey } = await vapidRes.json()
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
-      })
+      if (!publicKey) {
+        console.warn('No VAPID public key')
+        return
+      }
+      let sub = await reg.pushManager.getSubscription()
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        })
+      }
       const res = await fetch('/api/devices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -45,13 +55,17 @@ export default function Room() {
       })
       const data = await res.json()
       setDeviceId(data.deviceId)
+      console.log('Device registered', data.deviceId)
     } catch (e) {
       console.warn('Push registration failed', e)
     }
   }, [code])
 
   async function startCall() {
-    if (!deviceId || !room) return
+    if (!deviceId || !room) {
+      alert('Device not registered yet. Refresh the page.')
+      return
+    }
     const res = await fetch('/api/calls', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -94,10 +108,7 @@ export default function Room() {
   }
 
   function connectToGalene() {
-    // Production: load Galene protocol.js and join the group
-    // See https://galene.org/galene-client.html
     console.log('Connecting to Galene group:', room?.galeneGroup, 'at', GALENE_BASE)
-    // Placeholder for full protocol.js integration
   }
 
   function toggleMute() {
@@ -121,6 +132,7 @@ export default function Room() {
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
+      console.log('SW message', e.data)
       if (e.data?.type === 'incoming-call') {
         setCallId(e.data.callId)
         setCallStatus('incoming')
@@ -148,8 +160,9 @@ export default function Room() {
     <div className="container">
       <h1>Room {code}</h1>
       <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
+      <p style={{ fontSize: '0.8rem', color: '#888' }}>Device: {deviceId || 'registering...'}</p>
 
-      {callStatus === 'idle' && <button onClick={startCall}>Call</button>}
+      {callStatus === 'idle' && <button onClick={startCall} disabled={!deviceId}>Call</button>}
 
       {callStatus === 'calling' && (
         <div>
