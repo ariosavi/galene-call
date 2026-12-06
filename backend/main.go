@@ -159,6 +159,30 @@ func createRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Create Galene group file with open present permission
+	groupsDir := os.Getenv("GALENE_GROUPS_DIR")
+	if groupsDir == "" {
+		groupsDir = "/galene-groups"
+	}
+	if err := os.MkdirAll(groupsDir, 0755); err != nil {
+		log.Printf("mkdir groups: %v", err)
+	} else {
+		groupDef := map[string]any{
+			"wildcard-user": map[string]any{
+				"password":     map[string]string{"type": "wildcard"},
+				"permissions": "present",
+			},
+			"public": true,
+		}
+		groupJSON, _ := json.MarshalIndent(groupDef, "", "  ")
+		groupPath := filepath.Join(groupsDir, galeneGroup+".json")
+		if err := os.WriteFile(groupPath, groupJSON, 0644); err != nil {
+			log.Printf("write group file %s: %v", groupPath, err)
+		} else {
+			log.Printf("Created Galene group %s", galeneGroup)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"id":          id,
