@@ -185,6 +185,7 @@ func getRoom(w http.ResponseWriter, r *http.Request) {
 
 func registerDevice(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		DeviceID     string          `json:"deviceId"`
 		RoomID       string          `json:"roomId"`
 		Name         string          `json:"name"`
 		Subscription json.RawMessage `json:"subscription"`
@@ -194,14 +195,34 @@ func registerDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deviceID := fmt.Sprintf("%x", time.Now().UnixNano())
 	subJSON := string(req.Subscription)
+	deviceID := req.DeviceID
 
-	_, err := db.Exec("INSERT INTO devices (id, room_id, name, push_subscription) VALUES (?, ?, ?, ?)",
-		deviceID, req.RoomID, req.Name, subJSON)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if deviceID == "" {
+		deviceID = fmt.Sprintf("%x", time.Now().UnixNano())
+		_, err := db.Exec("INSERT INTO devices (id, room_id, name, push_subscription) VALUES (?, ?, ?, ?)",
+			deviceID, req.RoomID, req.Name, subJSON)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		// Update existing or insert if not found
+		res, err := db.Exec("UPDATE devices SET name = ?, push_subscription = ? WHERE id = ? AND room_id = ?",
+			req.Name, subJSON, deviceID, req.RoomID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			_, err = db.Exec("INSERT INTO devices (id, room_id, name, push_subscription) VALUES (?, ?, ?, ?)",
+				deviceID, req.RoomID, req.Name, subJSON)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
