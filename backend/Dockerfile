@@ -1,14 +1,13 @@
 FROM golang:1.22-alpine AS builder
 WORKDIR /app
 
-# Copy module definition
-COPY go.mod ./
-
-# Force download and generate go.sum if missing
-RUN go mod download
-RUN go mod tidy
-
+# Copy all source first so tidy can see imports
 COPY . .
+
+# Generate go.sum and download modules
+RUN go mod tidy
+RUN go mod download
+
 RUN CGO_ENABLED=0 go build -o server .
 
 FROM alpine:latest
