@@ -19,6 +19,7 @@ services:
       context: ./galene
     ports:
       - "8443:8443"
+      - "1194:1194/udp"
     volumes:
       - galene-data:/app/data
       - ./galene-groups:/app/groups
