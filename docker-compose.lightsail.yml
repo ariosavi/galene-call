@@ -1,0 +1,50 @@
+version: "3.8"
+
+# Lightweight compose for Lightsail testing (512 MB)
+# HTTP only on port 80. Web Push will NOT work without HTTPS.
+# Use this for initial testing, then move to a larger instance + domain.
+
+services:
+  galene:
+    image: jech/galene:latest
+    ports:
+      - "8443:8443"
+    volumes:
+      - galene-data:/data
+      - ./galene-groups:/data/groups:ro
+    environment:
+      - GALENE_INSECURE=1
+    command: ["-http", ":8443"]
+    restart: unless-stopped
+    mem_limit: 256m
+
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+    volumes:
+      - backend-data:/app/data
+    restart: unless-stopped
+    depends_on:
+      - galene
+    mem_limit: 128m
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - VITE_GALENE_URL=http://localhost:8443
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    depends_on:
+      - backend
+    mem_limit: 64m
+
+volumes:
+  galene-data:
+  backend-data:
