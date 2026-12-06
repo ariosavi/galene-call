@@ -21,7 +21,7 @@ services:
       - "8443:8443"
     volumes:
       - galene-data:/app/data
-      - ./galene-groups:/app/groups:ro
+      - ./galene-groups:/app/groups
     restart: unless-stopped
 
   backend:
@@ -31,8 +31,10 @@ services:
       - "8080:8080"
     environment:
       - PORT=8080
+      - GALENE_GROUPS_DIR=/galene-groups
     volumes:
       - backend-data:/app/data
+      - ./galene-groups:/galene-groups
     restart: unless-stopped
     depends_on:
       - galene
