@@ -19,6 +19,11 @@ export default function Room() {
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
   const scRef = useRef<any>(null)
+  const callStatusRef = useRef(callStatus)
+
+  useEffect(() => {
+    callStatusRef.current = callStatus
+  }, [callStatus])
 
   useEffect(() => {
     if (!code) return
@@ -37,23 +42,48 @@ export default function Room() {
     }
   }, [code])
 
+  // Poll for incoming calls (fallback when push doesn't arrive)
+  useEffect(() => {
+    if (!room?.id || !deviceId || callStatus !== 'idle') return
+    const iv = setInterval(async () => {
+      if (callStatusRef.current !== 'idle') return
+      try {
+        const res = await fetch(`/api/rooms/${room.id}/incoming`)
+        if (!res.ok) return
+        const data = await res.json()
+        if (data.callId && data.status === 'ringing') {
+          setCallId(data.callId)
+          setCallStatus('incoming')
+        }
+      } catch {}
+    }, 2000)
+    return () => clearInterval(iv)
+  }, [room, deviceId, callStatus])
+
   const registerDevice = useCallback(async () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+    if (!code) return
+    const storageKey = `galene-device-${code}`
+    let storedId = localStorage.getItem(storageKey)
+
     try {
-      const storageKey = `deviceId-${code}`
-      let storedId = localStorage.getItem(storageKey)
-
-      const reg = await navigator.serviceWorker.ready
-      const vapidRes = await fetch('/api/vapid-public')
-      const { publicKey } = await vapidRes.json()
-      if (!publicKey) return
-
-      let sub = await reg.pushManager.getSubscription()
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        })
+      const reg = await navigator.serviceWorker?.ready
+      let sub: PushSubscription | null = null
+      if (reg && 'PushManager' in window) {
+        const vapidRes = await fetch('/api/vapid-public')
+        const { publicKey } = await vapidRes.json()
+        if (publicKey) {
+          sub = await reg.pushManager.getSubscription()
+          if (!sub) {
+            try {
+              sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(publicKey),
+              })
+            } catch (e) {
+              console.warn('Push subscribe failed', e)
+            }
+          }
+        }
       }
 
       const res = await fetch('/api/devices', {
@@ -63,17 +93,23 @@ export default function Room() {
           deviceId: storedId || undefined,
           roomId: code,
           name: localStorage.getItem('displayName') || 'User',
-          subscription: sub,
+          subscription: sub || null,
         }),
       })
       const data = await res.json()
       const newId = data.deviceId
-      if (newId && newId !== storedId) {
+      if (newId) {
         localStorage.setItem(storageKey, newId)
+        setDeviceId(newId)
       }
-      setDeviceId(newId)
     } catch (e) {
-      console.warn('Push registration failed', e)
+      console.warn('Device registration failed', e)
+      // Still set a temporary ID so the UI works
+      if (!storedId) {
+        storedId = 'local-' + Date.now()
+        localStorage.setItem(storageKey, storedId)
+      }
+      setDeviceId(storedId)
     }
   }, [code])
 
