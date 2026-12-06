@@ -12,7 +12,7 @@ export default function Home() {
       const data = await res.json()
       navigate(data.link)
     } catch (e) {
-      alert('Failed to create room')
+      alert('Could not create the call')
     } finally {
       setLoading(false)
     }
@@ -23,7 +23,7 @@ export default function Home() {
       <h1>Galene Call</h1>
       <p>1-to-1 voice and video calls with real Web Push ringing.</p>
       <button onClick={createRoom} disabled={loading}>
-        {loading ? 'Creating...' : 'Create Call Room'}
+        {loading ? 'Creating...' : 'New call'}
       </button>
     </div>
   )

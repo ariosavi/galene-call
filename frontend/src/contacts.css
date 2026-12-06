@@ -1,0 +1,219 @@
+.contacts.container {
+  text-align: left;
+}
+
+.contacts-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.contacts-bar h1,
+.call-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lede {
+  margin: 0.25rem 0 0;
+  color: #94a3b8;
+}
+
+.empty-state {
+  background: #1e293b;
+  border-radius: 0.75rem;
+  padding: 2rem 1.25rem;
+  text-align: center;
+}
+
+.empty-state .lede {
+  margin-bottom: 1rem;
+}
+
+.contact-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.contact-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  background: #1e293b;
+  border-radius: 0.75rem;
+  padding: 0.75rem 0.9rem;
+}
+
+button.contact-open {
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: #e2e8f0;
+  text-align: left;
+}
+
+button.contact-open:hover {
+  background: transparent;
+}
+
+button.contact-open:hover .contact-title {
+  color: #93c5fd;
+}
+
+.contact-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.contact-subtitle {
+  color: #94a3b8;
+  font-size: 0.85rem;
+}
+
+.contact-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.confirm-copy {
+  color: #cbd5e1;
+  font-size: 0.85rem;
+}
+
+button.ghost {
+  background: transparent;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+button.ghost:hover {
+  background: #334155;
+}
+
+.presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #cbd5e1;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.presence-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: #64748b;
+}
+
+.presence-online .presence-dot {
+  background: #22c55e;
+}
+
+.presence-in_call .presence-dot {
+  background: #fbbf24;
+}
+
+.presence-offline .presence-dot {
+  background: #64748b;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.dialog {
+  width: min(420px, 100%);
+  padding: 1.25rem;
+  text-align: left;
+  color: #e2e8f0;
+  background: #1e293b;
+  border-radius: 0.75rem;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+
+.dialog h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.25rem;
+}
+
+.dialog p {
+  margin: 0 0 1rem;
+  color: #94a3b8;
+}
+
+.dialog label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.dialog input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  color: inherit;
+  font: inherit;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 0.5rem;
+}
+
+.dialog input:focus {
+  outline: 2px solid #3b82f6;
+  border-color: #3b82f6;
+}
+
+.dialog-hint {
+  margin: 0.35rem 0 0 !important;
+  font-size: 0.75rem;
+}
+
+.dialog-error {
+  color: #fca5a5 !important;
+  font-size: 0.85rem;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+a.back-link {
+  display: inline-block;
+  margin-bottom: 0.75rem;
+  color: #93c5fd;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+a.back-link:hover {
+  text-decoration: underline;
+}

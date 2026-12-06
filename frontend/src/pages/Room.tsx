@@ -1,5 +1,10 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { claimAutoCall, readAutoCall } from '../callNavigation'
+import JoinCallPrompt from '../components/JoinCallPrompt'
+import { callPathFromRoom } from '../contacts/model'
+import { useContactTitle } from '../hooks/useContacts'
+import '../contacts.css'
 
 declare global {
   interface Window {
@@ -8,7 +13,8 @@ declare global {
 }
 
 export default function Room() {
-  const { code } = useParams()
+  const { code: codeParam, roomId: roomIdParam } = useParams()
+  const code = codeParam ?? roomIdParam
   const [room, setRoom] = useState<any>(null)
   const [deviceId, setDeviceId] = useState('')
   const [callStatus, setCallStatus] = useState<'idle' | 'calling' | 'incoming' | 'active'>('idle')
@@ -23,10 +29,33 @@ export default function Room() {
   const callStatusRef = useRef(callStatus)
   const ringtoneRef = useRef<AudioContext | null>(null)
   const ringIntervalRef = useRef<number | null>(null)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const roomId = typeof room?.id === 'string' ? room.id : undefined
+  const callTitle = useContactTitle(roomId, code)
+  const startCallRef = useRef<() => void>(() => {})
+  const autoCall = readAutoCall(location.state)
 
   useEffect(() => {
     callStatusRef.current = callStatus
   }, [callStatus])
+
+  useEffect(() => {
+    if (!autoCall.auto || autoCall.nonce === null || !code) return
+    if (!deviceId || !room || callStatus !== 'idle') return
+    const nonce = autoCall.nonce
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      if (!claimAutoCall(code, nonce)) return
+      navigate(codeParam ? `/c/${code}` : `/room/${code}`, { replace: true, state: null })
+      startCallRef.current()
+    }, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [autoCall.auto, autoCall.nonce, code, codeParam, deviceId, room, callStatus, navigate])
 
   // Ringtone + vibration when incoming
   useEffect(() => {
@@ -81,7 +110,7 @@ export default function Room() {
     fetch(`/api/rooms/${code}`)
       .then(r => r.json())
       .then(setRoom)
-      .catch(() => alert('Room not found'))
+      .catch(() => alert('Call not found'))
     registerDevice()
 
     const script = document.createElement('script')
@@ -387,12 +416,25 @@ export default function Room() {
     setCallId('')
   }
 
-  if (!room) return <div className="container">Loading room...</div>
+  startCallRef.current = () => { void startCall() }
+
+  if (!room) return <div className="container">Loading call…</div>
+
+  const sharePath = callPathFromRoom(room, codeParam, roomIdParam)
 
   return (
     <div className="container">
-      <h1>Room {code}</h1>
-      <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
+      <Link to="/" className="back-link">Contacts</Link>
+      <h1 className="call-title">{callTitle}</h1>
+      <JoinCallPrompt
+        key={String(room.id)}
+        roomId={String(room.id)}
+        code={code || ''}
+        url={sharePath}
+        serverName={typeof room.name === 'string' ? room.name : null}
+        paused={callStatus !== 'idle'}
+      />
+      <p>Share this link: <strong>{window.location.origin}{sharePath}</strong></p>
       <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Device: {deviceId || 'registering...'}</p>
       {mediaError && <p style={{ color: '#ef4444', fontSize: '0.9rem' }}>{mediaError}</p>}
 
