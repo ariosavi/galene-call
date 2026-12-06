@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RING_VIBRATE_PATTERN, startVibration } from './vibration'
 
 describe('vibration', () => {
+  it('uses the notification pattern from the API contract', () => {
+    expect(RING_VIBRATE_PATTERN).toEqual([200, 100, 200, 100, 200])
+  })
+
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()

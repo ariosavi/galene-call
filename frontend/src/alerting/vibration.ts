@@ -1,5 +1,5 @@
-/** Looped while an incoming call is ringing in the open page. The service worker uses the same pattern once. */
-export const RING_VIBRATE_PATTERN = [280, 120, 280, 120, 280, 900]
+/** Same pattern the service worker puts on the incoming-call notification. Looped while the page is ringing. */
+export const RING_VIBRATE_PATTERN = [200, 100, 200, 100, 200]
 
 export function startVibration(pattern: number[] = RING_VIBRATE_PATTERN): () => void {
   const vibrate = typeof navigator !== 'undefined' ? navigator.vibrate?.bind(navigator) : undefined

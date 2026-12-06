@@ -1,7 +1,7 @@
-import { serviceWorkerAuthHeaders } from '../call/auth'
+import { apiAuthHeaders } from '../call/auth'
 
 export const HEARTBEAT_MS = 25_000
-export const PRESENCE_POLL_MS = 20_000
+export const PRESENCE_POLL_MS = 15_000
 
 export type PresenceStatus = 'online' | 'in_call' | 'offline'
 
@@ -18,11 +18,6 @@ export interface PeerPresence {
   status: PresenceStatus | 'unknown'
   label: string
   name: string
-}
-
-export interface HeartbeatBody {
-  room_id: string
-  in_call: boolean
 }
 
 const STATUSES: readonly PresenceStatus[] = ['online', 'in_call', 'offline']
@@ -67,9 +62,17 @@ function parseDevice(raw: unknown): RoomDevice | null {
 
 const RANK: Record<PresenceStatus, number> = { in_call: 0, online: 1, offline: 2 }
 
-/** The other party in a 1-to-1 room. Prefers in-call, then online, then the latest last_seen. */
-export function selectOtherParty(devices: RoomDevice[], selfId: string): RoomDevice | null {
-  const others = devices.filter(device => device.device_id !== selfId)
+/**
+ * The other party in a 1-to-1 room. Prefers in-call, then online, then the latest last_seen.
+ * Devices for this user are skipped: the server marks the caller of a ringing call `in_call`
+ * and leaves the callee on heartbeat status until they accept.
+ */
+export function selectOtherParty(devices: RoomDevice[], selfDeviceId: string, selfUserId = ''): RoomDevice | null {
+  const others = devices.filter(device => {
+    if (device.device_id === selfDeviceId) return false
+    if (selfUserId && device.user_id === selfUserId) return false
+    return true
+  })
   if (others.length === 0) return null
   others.sort((a, b) => {
     const rank = RANK[a.status] - RANK[b.status]
@@ -79,28 +82,19 @@ export function selectOtherParty(devices: RoomDevice[], selfId: string): RoomDev
   return others[0]
 }
 
-export function peerFromDevices(devices: RoomDevice[] | null, selfId: string): PeerPresence {
+export function peerFromDevices(devices: RoomDevice[] | null, selfDeviceId: string, selfUserId = ''): PeerPresence {
   if (!devices) return { status: 'unknown', label: '', name: '' }
-  const other = selectOtherParty(devices, selfId)
+  const other = selectOtherParty(devices, selfDeviceId, selfUserId)
   if (!other) return { status: 'offline', label: 'Offline', name: '' }
   return { status: other.status, label: presenceLabel(other.status), name: other.name }
 }
 
-export async function sendHeartbeat(
-  deviceId: string,
-  roomId: string,
-  inCall: boolean,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  const body: HeartbeatBody = { room_id: roomId, in_call: inCall }
+/** Empty POST. The server updates last_seen and derives in_call from the room's calls. */
+export async function sendHeartbeat(deviceId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
   const res = await fetchImpl(`/api/devices/${encodeURIComponent(deviceId)}/heartbeat`, {
     method: 'POST',
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...serviceWorkerAuthHeaders(),
-    },
-    body: JSON.stringify(body),
+    headers: { ...apiAuthHeaders() },
   })
   if (!res.ok) throw new Error(`heartbeat failed: ${res.status}`)
 }
@@ -109,7 +103,7 @@ export async function fetchDevices(roomId: string, fetchImpl: typeof fetch = fet
   const res = await fetchImpl(`/api/rooms/${encodeURIComponent(roomId)}/devices`, {
     method: 'GET',
     credentials: 'include',
-    headers: { ...serviceWorkerAuthHeaders() },
+    headers: { ...apiAuthHeaders() },
   })
   if (!res.ok) throw new Error(`devices failed: ${res.status}`)
   return parseDevices(await res.json())
@@ -124,14 +118,13 @@ export interface VisibilitySource {
 export function startPresence(options: {
   deviceId: string
   roomId: string
-  inCall: () => boolean
   onDevices: (devices: RoomDevice[]) => void
   fetchImpl?: typeof fetch
   heartbeatMs?: number
   pollMs?: number
   visibility?: VisibilitySource
-}): () => void {
-  if (!options.deviceId || !options.roomId) return () => {}
+}): { stop: () => void; refresh: () => void } {
+  if (!options.deviceId || !options.roomId) return { stop: () => {}, refresh: () => {} }
   const fetchImpl = options.fetchImpl ?? fetch
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS
   const pollMs = options.pollMs ?? PRESENCE_POLL_MS
@@ -139,7 +132,7 @@ export function startPresence(options: {
   let stopped = false
 
   const beat = () => {
-    sendHeartbeat(options.deviceId, options.roomId, options.inCall(), fetchImpl).catch(() => {})
+    sendHeartbeat(options.deviceId, fetchImpl).catch(() => {})
   }
   const poll = () => {
     fetchDevices(options.roomId, fetchImpl)
@@ -158,10 +151,13 @@ export function startPresence(options: {
   }
   visibility.addEventListener('visibilitychange', onVisible)
 
-  return () => {
-    stopped = true
-    clearInterval(heartbeatTimer)
-    clearInterval(pollTimer)
-    visibility.removeEventListener('visibilitychange', onVisible)
+  return {
+    refresh: poll,
+    stop: () => {
+      stopped = true
+      clearInterval(heartbeatTimer)
+      clearInterval(pollTimer)
+      visibility.removeEventListener('visibilitychange', onVisible)
+    },
   }
 }

@@ -1,38 +1,39 @@
-import { useEffect, useRef, useState } from 'react'
-import { peerFromDevices, sendHeartbeat, startPresence, type PeerPresence, type RoomDevice } from './presence'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { peerFromDevices, startPresence, type PeerPresence, type RoomDevice } from './presence'
 
 /**
- * Heartbeats every 25s while this screen is open, again when the tab becomes
- * visible, and immediately when the in-call flag changes. Polls devices every 20s.
- *
- * Heartbeat body is `{ room_id, in_call }`. The backend can ignore `in_call`
- * if it derives status from the call table; a device is offline after ~60s
- * without a heartbeat.
+ * Heartbeats every 25s while this screen is open, and again when the tab
+ * becomes visible. Polls devices about every 15s. `refresh` reloads the list
+ * after a call action. The server decides `in_call`: the caller of a ringing
+ * call is in a call, and the callee is not until they accept.
  */
-export function usePresence(deviceId: string, roomId: string, inCall: boolean): PeerPresence {
+export function usePresence(deviceId: string, roomId: string, userId: string): {
+  peer: PeerPresence
+  refresh: () => void
+} {
   const [devices, setDevices] = useState<RoomDevice[] | null>(null)
-  const inCallRef = useRef(inCall)
-  inCallRef.current = inCall
-  const skippedInitial = useRef(false)
+  const refreshRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     if (!deviceId || !roomId) return
-    return startPresence({
+    const handle = startPresence({
       deviceId,
       roomId,
-      inCall: () => inCallRef.current,
       onDevices: setDevices,
     })
+    refreshRef.current = handle.refresh
+    return () => {
+      refreshRef.current = () => {}
+      handle.stop()
+    }
   }, [deviceId, roomId])
 
-  useEffect(() => {
-    if (!deviceId || !roomId) return
-    if (!skippedInitial.current) {
-      skippedInitial.current = true
-      return
-    }
-    sendHeartbeat(deviceId, roomId, inCall).catch(() => {})
-  }, [deviceId, roomId, inCall])
+  const refresh = useCallback(() => {
+    refreshRef.current()
+  }, [])
 
-  return peerFromDevices(devices, deviceId)
+  return {
+    peer: peerFromDevices(devices, deviceId, userId),
+    refresh,
+  }
 }

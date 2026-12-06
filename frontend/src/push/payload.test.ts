@@ -43,7 +43,11 @@ describe('push payload', () => {
       renotify: true,
       vibrate: RING_VIBRATE_PATTERN,
     })
-    expect(plan.notification.actions?.map(action => action.action)).toEqual(['accept', 'reject'])
+    expect(plan.notification.actions).toEqual([
+      { action: 'accept', title: 'Accept' },
+      { action: 'reject', title: 'Reject' },
+    ])
+    expect(plan.notification.vibrate).toEqual([200, 100, 200, 100, 200])
     expect(plan.message).toEqual(incoming)
   })
 

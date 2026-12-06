@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { RING_VIBRATE_PATTERN } from '../alerting/vibration'
 import { PUSH_EVENT } from '../push/useClientPush'
 import Room from './Room'
@@ -83,9 +83,15 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="location">{location.pathname}{location.search}</div>
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
+      <LocationProbe />
       <Routes>
         <Route path="/room/:roomId" element={<Room />} />
         <Route path="/c/:code" element={<Room />} />
@@ -142,8 +148,8 @@ describe('Room alerting and presence', () => {
     renderAt('/room/room1?call=call1')
     await waitFor(() => {
       expect(document.querySelector('[data-call-status="incoming"]')).not.toBeNull()
-      expect(document.querySelector('[data-presence="online"]')?.textContent).toContain('Ada')
-      expect(document.querySelector('[data-presence="online"]')?.textContent).toContain('Online')
+      expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/c/room1?call=call1')
+      expect(document.querySelector('[data-presence="online"]')?.getAttribute('data-peer-name')).toBe('Ada')
     })
     await waitFor(() => {
       const tones = FakeContext.instances.flatMap(ctx => ctx.oscillators)
@@ -151,7 +157,7 @@ describe('Room alerting and presence', () => {
     })
     expect(navigator.vibrate).toHaveBeenCalledWith(RING_VIBRATE_PATTERN)
     expect(FakeContext.instances[0].resume).toHaveBeenCalled()
-    expect(requests.some(request => request.url === '/api/devices/device-callee/heartbeat' && request.init?.body && JSON.parse(String(request.init.body)).in_call === false)).toBe(true)
+    expect(requests.some(request => request.url === '/api/devices/device-callee/heartbeat' && request.init?.method === 'POST' && request.init.body == null)).toBe(true)
 
     fireEvent.click(document.querySelector('[data-action="decline"]') as HTMLButtonElement)
     await waitFor(() => {
@@ -202,7 +208,7 @@ describe('Room alerting and presence', () => {
     await waitFor(() => {
       expect(document.querySelector('button:not([disabled])')).not.toBeNull()
     })
-    const callButton = Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Call')
+    const callButton = Array.from(document.querySelectorAll('button')).find(button => button.textContent?.includes('Call'))
     fireEvent.click(callButton as HTMLButtonElement)
     await waitFor(() => {
       expect(document.querySelector('[data-call-status="calling"]')).not.toBeNull()

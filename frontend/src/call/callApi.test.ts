@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { DEVICE_TOKEN_KEY, pageAuthHeaders, serviceWorkerAuthHeaders } from './auth'
 import { CallUnavailableError, getCall, parseCallRecord, parseCreatedCallId, parseIncomingPoll, postCallAction } from './callApi'
 import { noticeForTerminalState, viewForCall } from './callState'
 
@@ -29,6 +30,20 @@ describe('call API contract', () => {
       id: 'call1',
       state: 'ringing',
       callee_id: null,
+    })
+  })
+
+  it('prefers state and id, and still accepts status and callId', () => {
+    expect(parseCallRecord({
+      id: 'new',
+      callId: 'old',
+      state: 'accepted',
+      status: 'ringing',
+      caller_id: 'user-1',
+    })).toMatchObject({ id: 'new', state: 'accepted', caller_id: 'user-1' })
+    expect(parseCallRecord({ callId: 'legacy', status: 'missed' })).toMatchObject({
+      id: 'legacy',
+      state: 'missed',
     })
   })
 
@@ -71,12 +86,31 @@ describe('call API contract', () => {
     expect(String(missing.mock.calls[0][0])).toBe('/api/calls/missing')
   })
 
+  it('lets the page send Bearer and leaves service-worker headers empty', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value) },
+      removeItem: (key: string) => { store.delete(key) },
+      clear: () => { store.clear() },
+    })
+    expect(serviceWorkerAuthHeaders()).toEqual({})
+    expect(pageAuthHeaders()).toEqual({})
+    localStorage.setItem(DEVICE_TOKEN_KEY, 'device-token')
+    expect(pageAuthHeaders()).toEqual({ Authorization: 'Bearer device-token' })
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => json(record))
+    await postCallAction('call1', 'accept', fetchImpl)
+    expect(fetchImpl.mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer device-token' })
+    expect(fetchImpl.mock.calls[0][1]?.credentials).toBe('include')
+    vi.unstubAllGlobals()
+  })
+
   it('maps a call record onto the screen the room should show', () => {
-    const ringing = { ...record, state: 'ringing', caller_id: 'caller', callee_id: null }
-    expect(viewForCall(ringing, 'caller').kind).toBe('calling')
-    expect(viewForCall(ringing, 'other').kind).toBe('incoming')
-    expect(viewForCall({ ...record, state: 'accepted' }, 'other').kind).toBe('active')
-    expect(viewForCall({ ...record, state: 'cancelled' }, 'other')).toEqual({
+    const ringing = { ...record, state: 'ringing', caller_id: 'user-caller', callee_id: null }
+    expect(viewForCall(ringing, 'user-caller').kind).toBe('calling')
+    expect(viewForCall(ringing, 'user-callee').kind).toBe('incoming')
+    expect(viewForCall({ ...record, state: 'accepted' }, 'user-callee').kind).toBe('active')
+    expect(viewForCall({ ...record, state: 'cancelled' }, 'user-callee')).toEqual({
       kind: 'ended',
       notice: 'Call cancelled',
     })

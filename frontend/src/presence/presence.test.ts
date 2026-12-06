@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   HEARTBEAT_MS,
+  PRESENCE_POLL_MS,
   fetchDevices,
   parseDevices,
   peerFromDevices,
@@ -52,7 +53,10 @@ describe('presence contract', () => {
   })
 
   it('shows the other party, preferring in-call over online', () => {
-    expect(selectOtherParty([ada, grace, { ...ada, device_id: 'self' }], 'self')?.device_id).toBe('grace')
+    expect(selectOtherParty([ada, grace, { ...ada, device_id: 'self', user_id: 'me' }], 'self', 'me')?.device_id).toBe('grace')
+    const ringingCaller = { ...grace, device_id: 'caller', user_id: 'caller-user', status: 'in_call' as const }
+    const callee = { ...ada, device_id: 'callee', user_id: 'callee-user', status: 'online' as const }
+    expect(selectOtherParty([callee, ringingCaller], 'callee', 'callee-user')?.device_id).toBe('caller')
     expect(peerFromDevices([ada], 'self')).toEqual({ status: 'online', label: 'Online', name: 'Ada' })
     expect(peerFromDevices([{ ...ada, device_id: 'self', status: 'offline' }], 'self')).toEqual({
       status: 'offline',
@@ -63,14 +67,14 @@ describe('presence contract', () => {
     expect(peerFromDevices([grace], 'self').label).toBe('In call')
   })
 
-  it('posts a heartbeat with room_id and in_call', async () => {
+  it('posts an empty heartbeat and lets the server derive in_call', async () => {
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }))
-    await sendHeartbeat('dev 1', 'room 1', true, fetchImpl)
+    await sendHeartbeat('dev 1', fetchImpl)
     expect(String(fetchImpl.mock.calls[0][0])).toBe('/api/devices/dev%201/heartbeat')
     const init = fetchImpl.mock.calls[0][1]
     expect(init?.method).toBe('POST')
     expect(init?.credentials).toBe('include')
-    expect(JSON.parse(String(init?.body))).toEqual({ room_id: 'room 1', in_call: true })
+    expect(init?.body).toBeUndefined()
   })
 
   it('loads the room device list', async () => {
@@ -94,11 +98,9 @@ describe('presence contract', () => {
       removeEventListener(_type, listener) { listeners.delete(listener) },
     }
     const seen: RoomDevice[][] = []
-    let inCall = false
-    const stop = startPresence({
+    const presence = startPresence({
       deviceId: 'self',
       roomId: 'room1',
-      inCall: () => inCall,
       onDevices: devices => seen.push(devices),
       fetchImpl,
       visibility,
@@ -107,25 +109,19 @@ describe('presence contract', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(calls.some(call => call.url.endsWith('/heartbeat'))).toBe(true)
     expect(seen.length).toBeGreaterThan(0)
-    expect(JSON.parse(calls.find(call => call.url.endsWith('/heartbeat'))?.body ?? '{}')).toEqual({
-      room_id: 'room1',
-      in_call: false,
-    })
+    expect(calls.find(call => call.url.endsWith('/heartbeat'))?.body).toBeUndefined()
 
     const heartbeats = () => calls.filter(call => call.url.endsWith('/heartbeat')).length
     const before = heartbeats()
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
     expect(heartbeats()).toBe(before + 1)
 
-    inCall = true
     visibility.visibilityState = 'visible'
     listeners.forEach(listener => listener())
     await vi.advanceTimersByTimeAsync(0)
     expect(heartbeats()).toBe(before + 2)
-    const heartbeatsSoFar = calls.filter(call => call.url.endsWith('/heartbeat'))
-    const latest = heartbeatsSoFar[heartbeatsSoFar.length - 1]
-    expect(JSON.parse(latest?.body ?? '{}').in_call).toBe(true)
-    stop()
+    presence.stop()
     expect(HEARTBEAT_MS).toBe(25_000)
+    expect(PRESENCE_POLL_MS).toBe(15_000)
   })
 })

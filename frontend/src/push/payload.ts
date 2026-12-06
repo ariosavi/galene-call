@@ -103,7 +103,7 @@ export function planPush(raw: unknown, now = Date.now()): PushPlan {
         data: message,
         actions: [
           { action: 'accept', title: 'Accept' },
-          { action: 'reject', title: 'Decline' },
+          { action: 'reject', title: 'Reject' },
         ],
       },
     }

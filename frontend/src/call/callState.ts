@@ -21,9 +21,10 @@ export type CallView =
   | { kind: 'active'; callId: string }
   | { kind: 'ended'; notice: string }
 
-export function viewForCall(call: CallRecord, deviceId: string): CallView {
+/** `userId` is the signed-in user. `caller_id` on a call is a user id, not a device id. */
+export function viewForCall(call: CallRecord, userId: string): CallView {
   if (call.state === 'ringing') {
-    if (call.caller_id && call.caller_id === deviceId) {
+    if (call.caller_id && call.caller_id === userId) {
       return { kind: 'calling', callId: call.id }
     }
     return { kind: 'incoming', callId: call.id }

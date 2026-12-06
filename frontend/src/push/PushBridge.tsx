@@ -17,7 +17,7 @@ export function PushBridge() {
     const onMessage = (event: MessageEvent) => {
       const message = parseClientMessage(event.data)
       if (!message) return
-      const caller = message.type === 'incoming_call' && isLocalCaller(message.room_id, message.caller.id)
+      const caller = message.type === 'incoming_call' && isLocalCaller(message.caller.id)
       const decision = pushNavigationDecision(
         `${window.location.pathname}${window.location.search}`,
         message,

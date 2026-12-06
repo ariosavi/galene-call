@@ -1,4 +1,4 @@
-import { serviceWorkerAuthHeaders } from './auth'
+import { apiAuthHeaders } from './auth'
 
 export interface CallRecord {
   id: string
@@ -25,21 +25,28 @@ export class CallUnavailableError extends Error {
 function callHeaders(): HeadersInit {
   return {
     'Content-Type': 'application/json',
-    ...serviceWorkerAuthHeaders(),
+    ...apiAuthHeaders(),
   }
+}
+
+function textField(data: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = data[key]
+    if (typeof value === 'string' && value) return value
+  }
+  return ''
 }
 
 export function parseCallRecord(raw: unknown, fallbackId = ''): CallRecord {
   if (!raw || typeof raw !== 'object') throw new Error('invalid call')
   const data = raw as Record<string, unknown>
-  const state = typeof data.state === 'string' ? data.state : typeof data.status === 'string' ? data.status : ''
+  const state = textField(data, ['state', 'status'])
   if (!state) throw new Error('invalid call')
-  const id = typeof data.id === 'string' && data.id ? data.id : fallbackId
   const callee = data.callee_id
   return {
-    id,
-    room_id: typeof data.room_id === 'string' ? data.room_id : '',
-    caller_id: typeof data.caller_id === 'string' ? data.caller_id : '',
+    id: textField(data, ['id', 'callId']) || fallbackId,
+    room_id: textField(data, ['room_id', 'roomId']),
+    caller_id: textField(data, ['caller_id', 'callerId']),
     callee_id: typeof callee === 'string' ? callee : null,
     state,
     created_at: typeof data.created_at === 'string' ? data.created_at : '',

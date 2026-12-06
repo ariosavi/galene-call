@@ -6,7 +6,8 @@ import { actionsFromFetch, performNotificationAction } from '../src/push/notific
 // VitePWA injectManifest requires this.
 precacheAndRoute(self.__WB_MANIFEST)
 
-// Call-control fetches add serviceWorkerAuthHeaders() from src/call/auth.ts.
+// Same-origin call actions send the HttpOnly gc_token cookie (credentials: 'include').
+// serviceWorkerAuthHeaders() in src/call/auth.ts adds no Authorization header.
 
 async function broadcast(message) {
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
