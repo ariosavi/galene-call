@@ -58,7 +58,7 @@ describe('audio alert', () => {
     await ringing.start('ringtone')
     expect(contexts[0].resume).toHaveBeenCalledOnce()
     expect(contexts[0].state).toBe('running')
-    expect(contexts[0].oscillators.map(tone => tone.frequency)).toEqual([440, 480])
+    expect(contexts[0].oscillators.map(tone => tone.frequency)).toEqual([523.25, 1046.5, 659.25, 1318.5])
     ringing.dispose()
   })
 
@@ -80,7 +80,7 @@ describe('audio alert', () => {
       contexts[0].state = 'running'
     })
     await alert.unlock()
-    expect(contexts[0].oscillators).toHaveLength(2)
+    expect(contexts[0].oscillators).toHaveLength(4)
     alert.dispose()
   })
 
@@ -96,13 +96,13 @@ describe('audio alert', () => {
     const alert = createAudioAlert({ AudioContext: Ctor })
     await alert.start('ringback')
     expect(contexts[0].oscillators.map(tone => tone.frequency)).toEqual([440, 480])
-    expect(contexts[0].oscillators[0].stop - contexts[0].oscillators[0].start).toBeCloseTo(2.02)
+    expect(contexts[0].oscillators[0].stop - contexts[0].oscillators[0].start).toBeCloseTo(1.53)
     await vi.advanceTimersByTimeAsync(RINGBACK_PERIOD)
     expect(contexts[0].oscillators).toHaveLength(4)
     alert.stop()
     await vi.advanceTimersByTimeAsync(RINGBACK_PERIOD * 2)
     expect(contexts[0].oscillators).toHaveLength(4)
-    expect(RING_PERIOD).toBe(2000)
+    expect(RING_PERIOD).toBe(3400)
     alert.dispose()
   })
 })

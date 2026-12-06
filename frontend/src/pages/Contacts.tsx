@@ -1,16 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { autoCallState } from '../callNavigation'
+import { ensureDevice } from '../call/deviceRegistration'
 import ContactsHome from '../components/ContactsHome'
 import type { ContactListItem } from '../components/ContactsList'
+import Dialog from '../components/Dialog'
 import type { Presence } from '../components/PresenceBadge'
 import { contactPath } from '../contacts/model'
 import { useContacts } from '../hooks/useContacts'
-import type { ContactView } from '../contacts/types'
-
-function readSelfName() {
-  return localStorage.getItem('displayName') ?? ''
-}
+import { useDisplayName } from '../profile/displayName'
+import { useEditDisplayName } from '../profile/DisplayNameProvider'
+import { CONTACT_NAME_MAX, type ContactView } from '../contacts/types'
 
 function badge(status: ContactView['status']): Presence | null {
   if (status === 'in_call') return 'in-call'
@@ -27,43 +27,69 @@ function toListItem(contact: ContactView): ContactListItem {
   }
 }
 
+function absoluteUrl(url: string): string {
+  const path = contactPath(url)
+  return new URL(path === '/' ? '/c' : path, window.location.origin).toString()
+}
+
 export default function Contacts() {
   const navigate = useNavigate()
+  const selfName = useDisplayName()
+  const editName = useEditDisplayName()
   const { contacts, createContact, renameContact, removeContact } = useContacts({ poll: true })
-  const [selfName, setSelfName] = useState(readSelfName)
-  const [contactName, setContactName] = useState('')
-  const [fieldError, setFieldError] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const [shareUrl, setShareUrl] = useState('')
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
   const [renaming, setRenaming] = useState<ContactView | null>(null)
   const [renameValue, setRenameValue] = useState('')
-  const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<ContactView | null>(null)
 
-  function persistSelfName(value: string) {
-    const trimmed = value.trim().replace(/\s+/g, ' ')
-    setSelfName(trimmed)
-    if (trimmed) localStorage.setItem('displayName', trimmed)
-    else localStorage.removeItem('displayName')
-  }
+  useEffect(() => {
+    if (!highlightId) return
+    const node = document.querySelector(`[data-contact-id="${highlightId}"]`)
+    node?.scrollIntoView({ block: 'nearest' })
+    const timer = window.setTimeout(() => setHighlightId(current => current === highlightId ? null : current), 8000)
+    return () => window.clearTimeout(timer)
+  }, [highlightId])
 
   async function onCreate() {
-    persistSelfName(selfName)
-    const trimmed = contactName.trim().replace(/\s+/g, ' ')
-    if (trimmed.length > 64) {
-      setFieldError('Keep the name to 64 characters.')
+    if (!selfName || creating) return
+    setCreating(true)
+    setError('')
+    try {
+      const device = await ensureDevice(selfName)
+      if (!device.onServer) throw new Error('Could not register this device. Check your connection and try again.')
+      const created = await createContact()
+      setHighlightId(created.id)
+      setCopied(false)
+      setShareUrl(absoluteUrl(created.url))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the contact.')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  async function shareLink() {
+    if (!navigator.share) {
+      await copyLink()
       return
     }
-    setFieldError('')
-    setError('')
-    setSubmitting(true)
     try {
-      const created = await createContact(trimmed)
-      setContactName('')
-      navigate(contactPath(created.url))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the call.')
-    } finally {
-      setSubmitting(false)
+      await navigator.share({ title: 'Galene Call', text: 'Join me on Galene Call', url: shareUrl })
+    } catch {
+      /* The person dismissed the share sheet. */
     }
   }
 
@@ -71,18 +97,11 @@ export default function Contacts() {
     <>
       <ContactsHome
         selfName={selfName}
-        onSelfNameChange={setSelfName}
-        onSelfNameBlur={() => persistSelfName(selfName)}
-        contactName={contactName}
-        onContactNameChange={(value) => {
-          setContactName(value)
-          if (fieldError) setFieldError('')
-        }}
-        onCreate={() => void onCreate()}
-        submitting={submitting}
-        error={error}
-        fieldError={fieldError}
+        onEditName={editName}
+        onNewContact={() => void onCreate()}
+        creating={creating}
         contacts={contacts.map(toListItem)}
+        highlightId={highlightId}
         onSelect={(id) => {
           const contact = contacts.find((item) => item.id === id)
           if (!contact) return
@@ -94,43 +113,95 @@ export default function Contacts() {
           const contact = contacts.find((item) => item.id === id)
           if (!contact) return
           setRenaming(contact)
-          setRenameValue(contact.name ?? '')
+          setRenameValue(contact.localName ?? '')
         }}
-        onRemove={setConfirmingId}
-        confirmingId={confirmingId}
-        onCancelRemove={() => setConfirmingId(null)}
-        onConfirmRemove={(id) => {
-          removeContact(id)
-          setConfirmingId(null)
+        onRemove={(id) => {
+          const contact = contacts.find((item) => item.id === id)
+          if (contact) setRemoving(contact)
         }}
       />
-      {renaming ? (
+      <Dialog
+        open={Boolean(shareUrl)}
+        title="Contact ready"
+        description="Send this link once. They will see your name. You will see theirs after they open it."
+        onClose={() => setShareUrl('')}
+        testId="share-contact-dialog"
+      >
+        <div className="share">
+          <label htmlFor="new-contact-link">Call link</label>
+          <div className="share__row">
+            <input id="new-contact-link" readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()} />
+            <button type="button" className="btn btn--ghost share__copy" onClick={() => void copyLink()}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </div>
+        <div className="dialog__actions">
+          {typeof navigator.share === 'function' ? (
+            <button type="button" className="btn btn--ghost" onClick={() => void shareLink()}>Share</button>
+          ) : null}
+          <button type="button" className="btn btn--primary" onClick={() => setShareUrl('')}>Done</button>
+        </div>
+      </Dialog>
+      <Dialog
+        open={Boolean(error)}
+        title="Could not create the contact"
+        description={error}
+        onClose={() => setError('')}
+      >
+        <button type="button" className="btn btn--primary" onClick={() => setError('')}>Close</button>
+      </Dialog>
+      <Dialog
+        open={Boolean(renaming)}
+        title="Rename contact"
+        description="Only you see this name. The other person still sees your name."
+        onClose={() => setRenaming(null)}
+      >
         <form
-          className="card rename-card"
           onSubmit={(event) => {
             event.preventDefault()
+            if (!renaming) return
             void renameContact(renaming.id, renameValue).then(() => setRenaming(null))
           }}
         >
-          <div className="card__head">
-            <h2>Rename</h2>
-            <p>A blank name shows the link instead.</p>
-          </div>
           <div className="field">
-            <label htmlFor="rename-call">Name</label>
+            <label htmlFor="rename-contact">Name on this device</label>
             <input
-              id="rename-call"
+              id="rename-contact"
               value={renameValue}
-              maxLength={64}
+              maxLength={CONTACT_NAME_MAX}
+              placeholder={renaming?.title === 'New contact' ? 'Their name' : renaming?.title}
               onChange={(event) => setRenameValue(event.target.value)}
             />
+            <p className="hint">Leave blank to use their name.</p>
           </div>
-          <div className="screen__actions">
+          <div className="dialog__actions">
             <button type="button" className="btn btn--ghost" onClick={() => setRenaming(null)}>Cancel</button>
             <button type="submit" className="btn btn--primary">Save</button>
           </div>
         </form>
-      ) : null}
+      </Dialog>
+      <Dialog
+        open={Boolean(removing)}
+        title="Remove contact?"
+        description={removing ? `${removing.title} will be removed from this device. The call link still works.` : undefined}
+        onClose={() => setRemoving(null)}
+        testId="remove-contact-dialog"
+      >
+        <div className="dialog__actions">
+          <button type="button" className="btn btn--ghost" onClick={() => setRemoving(null)}>Keep</button>
+          <button
+            type="button"
+            className="btn btn--danger"
+            onClick={() => {
+              if (removing) removeContact(removing.id)
+              setRemoving(null)
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      </Dialog>
     </>
   )
 }

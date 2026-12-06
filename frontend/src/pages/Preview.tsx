@@ -5,7 +5,6 @@ import CallingScreen from '../components/CallingScreen'
 import ContactsHome from '../components/ContactsHome'
 import EndedScreen from '../components/EndedScreen'
 import IncomingCallScreen from '../components/IncomingCallScreen'
-import { contactNameError, normalizeContactName } from '../components/NewContactForm'
 import type { ContactListItem } from '../components/ContactsList'
 import StartCallScreen from '../components/StartCallScreen'
 import VideoStage from '../components/VideoStage'
@@ -19,8 +18,8 @@ const SAMPLE: ContactListItem[] = [
 const STATES: { id: string; label: string }[] = [
   { id: 'home-empty', label: 'Home, no contacts' },
   { id: 'home', label: 'Contacts' },
-  { id: 'home-error', label: 'New contact validation' },
-  { id: 'home-failed', label: 'New contact error' },
+  { id: 'home-error', label: 'Contacts' },
+  { id: 'home-failed', label: 'Contacts' },
   { id: 'idle', label: 'Idle' },
   { id: 'calling', label: 'Calling' },
   { id: 'incoming', label: 'Incoming' },
@@ -96,30 +95,12 @@ export default function Preview() {
   const { state } = useParams()
   const remoteRef = useDemoStream(state === 'active', '#14343c', '#1d4e5a')
   const localRef = useDemoStream(state === 'active', '#3a2d22', '#5a4634')
-  const [selfName, setSelfName] = useState('Jordan Lee')
-  const [contactName, setContactName] = useState(state === 'home-failed' ? 'Alex Rivera' : '')
-  const [fieldError, setFieldError] = useState(
-    state === 'home-error' ? 'Enter a name for this contact.' : '',
-  )
-  const [error, setError] = useState(
-    state === 'home-failed'
-      ? "Couldn't create this contact. Check your connection and try again."
-      : '',
-  )
-  const [contacts, setContacts] = useState<ContactListItem[]>(state === 'home' ? SAMPLE : [])
+  const [contacts, setContacts] = useState<ContactListItem[]>(state === 'home' || state === 'home-error' || state === 'home-failed' ? SAMPLE : [])
   const [muted, setMuted] = useState(false)
   const [cameraOn, setCameraOn] = useState(true)
 
   useEffect(() => {
-    setFieldError(state === 'home-error' ? 'Enter a name for this contact.' : '')
-    setError(
-      state === 'home-failed'
-        ? "Couldn't create this contact. Check your connection and try again."
-        : '',
-    )
-    setContactName(state === 'home-failed' ? 'Alex Rivera' : '')
-    setContacts(state === 'home' ? SAMPLE : [])
-    setSelfName('Jordan Lee')
+    setContacts(state === 'home' || state === 'home-error' || state === 'home-failed' ? SAMPLE : [])
     setMuted(false)
     setCameraOn(true)
   }, [state])
@@ -143,29 +124,13 @@ export default function Preview() {
   if (state === 'home' || state === 'home-empty' || state === 'home-error' || state === 'home-failed') {
     return (
       <ContactsHome
-        selfName={selfName}
-        onSelfNameChange={setSelfName}
-        onSelfNameBlur={() => setSelfName(normalizeContactName(selfName))}
-        contactName={contactName}
-        onContactNameChange={(value) => {
-          setContactName(value)
-          if (fieldError) setFieldError('')
+        selfName="Jordan Lee"
+        onNewContact={() => {
+          setContacts((current) => [
+            { id: 'new', name: 'New contact', presence: null, subtitle: 'Waiting for someone to join' },
+            ...current,
+          ])
         }}
-        onCreate={() => {
-          const problem = contactNameError(contactName)
-          if (problem) {
-            setFieldError(problem)
-            setError('')
-            return
-          }
-          const name = normalizeContactName(contactName)
-          setContacts((current) => [{ id: name, name, presence: 'offline' }, ...current])
-          setContactName('')
-          setFieldError('')
-          setError('')
-        }}
-        error={error}
-        fieldError={fieldError}
         contacts={contacts}
         onSelect={() => {}}
       />

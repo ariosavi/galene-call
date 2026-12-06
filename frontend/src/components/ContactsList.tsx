@@ -16,9 +16,7 @@ type Props = {
   onSelect: (id: string) => void
   onRename?: (id: string) => void
   onRemove?: (id: string) => void
-  confirmingId?: string | null
-  onConfirmRemove?: (id: string) => void
-  onCancelRemove?: () => void
+  highlightId?: string | null
 }
 
 export default function ContactsList({
@@ -26,9 +24,7 @@ export default function ContactsList({
   onSelect,
   onRename,
   onRemove,
-  confirmingId,
-  onConfirmRemove,
-  onCancelRemove,
+  highlightId,
 }: Props) {
   if (contacts.length === 0) {
     return (
@@ -37,7 +33,7 @@ export default function ContactsList({
           <IconPerson />
         </span>
         <h3>No contacts yet</h3>
-        <p>Create a contact to get a private link. Share it once, then call them from here.</p>
+        <p>Tap New contact for a private link. Share it once, then call from here.</p>
       </div>
     )
   }
@@ -45,7 +41,11 @@ export default function ContactsList({
   return (
     <ul className="contact-list">
       {contacts.map((contact) => (
-        <li key={contact.id}>
+        <li
+          key={contact.id}
+          data-contact-id={contact.id}
+          className={highlightId === contact.id ? 'contact-list__item is-highlight' : 'contact-list__item'}
+        >
           <button
             type="button"
             className="contact-row"
@@ -71,17 +71,7 @@ export default function ContactsList({
                   Rename
                 </button>
               ) : null}
-              {confirmingId === contact.id ? (
-                <>
-                  <span className="contact-row__sub">Remove from this device?</span>
-                  <button type="button" className="text-link" onClick={onCancelRemove}>
-                    Keep
-                  </button>
-                  <button type="button" className="text-link" onClick={() => onConfirmRemove?.(contact.id)}>
-                    Remove
-                  </button>
-                </>
-              ) : onRemove ? (
+              {onRemove ? (
                 <button type="button" className="text-link" onClick={() => onRemove(contact.id)}>
                   Remove
                 </button>

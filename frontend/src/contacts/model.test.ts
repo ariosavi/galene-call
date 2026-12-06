@@ -9,6 +9,7 @@ import {
   loadContactsState,
   mergeNames,
   normalizeContactName,
+  otherPartyName,
   parseCreatedRoom,
   parseServerList,
   readKnownDeviceId,
@@ -27,6 +28,8 @@ function stored(overrides: Partial<StoredContact> = {}): StoredContact {
     serverName: null,
     pendingName: null,
     peer: null,
+    creatorName: null,
+    localName: null,
     synced: false,
     prompted: false,
     ...overrides,
@@ -37,6 +40,7 @@ function remote(overrides: Partial<ServerContact> = {}): ServerContact {
   return {
     id: 'abc12345',
     name: null,
+    creatorName: null,
     url: '/c/abc12345',
     role: 'creator',
     lastActivity: '2026-01-02T00:00:00.000Z',
@@ -87,41 +91,105 @@ describe('contacts list path', () => {
   })
 })
 
-describe('display name', () => {
-  it('prefers the call name, then the peer name, then a short link', () => {
-    expect(toView(stored({ serverName: 'Ada', peer: peer('Bea', 'online') })).title).toBe('Ada')
-    expect(toView(stored({ peer: peer('Bea', 'online') })).title).toBe('Bea')
-    expect(toView(stored()).title).toBe('abc12345')
+describe('contact titles follow the other person', () => {
+  it('shows a placeholder to the creator until someone joins', () => {
+    const view = toView(stored({
+      role: 'creator',
+      serverName: 'Ali',
+      creatorName: 'Mostafa',
+    }), 'Mostafa')
+    expect(view.title).toBe('New contact')
+    expect(view.subtitle).toBe('Waiting for someone to join · Jan 1')
   })
 
-  it('shows the peer name as the secondary label when the call has its own name', () => {
-    const view = toView(stored({ serverName: 'Ada', peer: peer('Bea', 'in_call') }))
-    expect(view.title).toBe('Ada')
-    expect(view.subtitle).toBe('Bea')
-    expect(view.status).toBe('in_call')
+  it('shows the peer display name to the creator after they join', () => {
+    const view = toView(stored({
+      role: 'creator',
+      serverName: 'Ali',
+      creatorName: 'Mostafa',
+      peer: peer('Ali', 'online'),
+    }), 'Mostafa')
+    expect(view.title).toBe('Ali')
+    expect(view.status).toBe('online')
   })
 
-  it('shows the short link when the peer name is already the title', () => {
-    const view = toView(stored({ peer: peer('Bea', 'offline') }))
-    expect(view.title).toBe('Bea')
+  it('shows the creator display name to the recipient, not the room label', () => {
+    const view = toView(stored({
+      role: 'joined',
+      serverName: 'Ali',
+      creatorName: 'Mostafa',
+    }), 'Ali')
+    expect(view.title).toBe('Mostafa')
+    expect(view.title).not.toBe('Ali')
+  })
+
+  it('prefers the peer display name once both have registered', () => {
+    const view = toView(stored({
+      role: 'joined',
+      serverName: 'Ali',
+      creatorName: 'Mostafa',
+      peer: peer('Mostafa', 'offline'),
+    }), 'Ali')
+    expect(view.title).toBe('Mostafa')
     expect(view.subtitle).toBe('abc12345')
     expect(view.status).toBe('offline')
   })
 
-  it('uses a pending rename before the saved name', () => {
-    expect(toView(stored({ serverName: 'Ada', pendingName: 'Bea' })).title).toBe('Bea')
+  it('lets an explicit local rename win for that user only', () => {
+    const creator = toView(stored({
+      role: 'creator',
+      localName: 'Mum',
+      peer: peer('Sara', 'online'),
+    }), 'Mostafa')
+    expect(creator.title).toBe('Mum')
+    expect(creator.subtitle).toBe('Sara')
+    const joiner = toView(stored({
+      role: 'joined',
+      localName: 'Boss',
+      creatorName: 'Mostafa',
+      peer: peer('Mostafa', 'online'),
+    }), 'Ali')
+    expect(joiner.title).toBe('Boss')
+    expect(joiner.subtitle).toBe('Mostafa')
+  })
+
+  it('does not show someone their own display name', () => {
+    const view = toView(stored({
+      role: 'joined',
+      creatorName: 'Ali',
+      peer: peer('Ali', 'online'),
+    }), 'Ali')
+    expect(view.title).toBe('abc12345')
+  })
+
+  it('picks the other person on a call screen', () => {
+    expect(otherPartyName({
+      callerName: '',
+      peerName: 'Ali',
+      contactTitle: 'New contact',
+      creatorName: 'Mostafa',
+      selfName: 'Mostafa',
+      code: 'abc12345',
+    })).toBe('Ali')
+    expect(otherPartyName({
+      contactTitle: 'abc12345',
+      creatorName: 'Mostafa',
+      selfName: 'Ali',
+      code: 'abc12345',
+    })).toBe('Mostafa')
+    expect(otherPartyName({ selfName: 'Mostafa', creatorName: 'Mostafa' })).toBe('New contact')
   })
 })
 
 describe('merge', () => {
   it('shows no presence when there is no 1-to-1 peer', () => {
     expect(toView(stored()).status).toBeNull()
-    expect(toView(stored({ peer: null, serverName: 'Ada' })).title).toBe('Ada')
+    expect(toView(stored({ peer: null, serverName: 'Ada' })).title).toBe('New contact')
   })
 
-  it('clears a name and falls back to the peer, then the link', () => {
+  it('clears a room label and still prefers the peer, then the placeholder', () => {
     expect(toView(stored({ serverName: 'Ada', pendingName: '', peer: peer('Bea', 'online') })).title).toBe('Bea')
-    expect(toView(stored({ serverName: 'Ada', pendingName: '' })).title).toBe('abc12345')
+    expect(toView(stored({ serverName: 'Ada', pendingName: '' })).title).toBe('New contact')
     expect(mergeNames(stored({ serverName: 'Ada', pendingName: '' }), 'Ada')).toEqual({
       serverName: 'Ada',
       pendingName: '',

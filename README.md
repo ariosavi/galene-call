@@ -70,8 +70,8 @@ Compose publishes Galene HTTP on TCP 8443 and the RTP mux on UDP 8443 (`-udp-ran
 
 ## How to Use (Phase 1)
 
-1. Open the app and click **Create contact**.
-2. Share the generated link (`/c/<code>`) with the other person (once).
+1. Open the app, enter your name, then tap **New contact**.
+2. Share the generated link (`/c/<code>`) once. They see your name; after they open it, you see theirs.
 3. Both users open the link and allow notifications + camera/microphone.
 4. One user clicks **Call**.
 5. The other receives a Web Push notification (even if the app is closed) and can **Accept** or **Reject**.

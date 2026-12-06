@@ -15,10 +15,10 @@ export type ContactsStore = {
   getSnapshot: () => ContactsState
   subscribe: (listener: () => void) => () => void
   syncFromServer: () => Promise<void>
-  createContact: (rawName: string) => Promise<{ id: string, code: string, url: string }>
-  renameContact: (id: string, rawName: string) => Promise<'saved' | 'local'>
+  createContact: () => Promise<{ id: string, code: string, url: string }>
+  renameContact: (id: string, rawName: string) => Promise<'local'>
   removeContact: (id: string) => void
-  adoptRoom: (input: { id: string, url: string, name: string | null }) => { needsName: boolean }
+  adoptRoom: (input: { id: string, url: string, name: string | null, creatorName?: string | null }) => void
   dismissNamePrompt: (id: string) => void
 }
 
@@ -116,27 +116,26 @@ export function createContactsStore(options: {
         return
       }
     },
-    async createContact(rawName) {
-      const name = normalizeContactName(rawName)
+    async createContact() {
       let response: Response
       try {
         response = await fetchFn('/api/rooms', contactRequestInit(options.storage, {
           method: 'POST',
-          body: JSON.stringify(name ? { name } : {}),
+          body: JSON.stringify({}),
         }))
       } catch {
-        throw new Error('Could not create the call. Check your connection and try again.')
+        throw new Error('Could not create the contact. Check your connection and try again.')
       }
       if (!response.ok) {
-        throw new Error('Could not create the call. Check your connection and try again.')
+        throw new Error('Could not create the contact. Check your connection and try again.')
       }
       let payload: unknown
       try {
         payload = await response.json()
       } catch {
-        throw new Error('Could not create the call.')
+        throw new Error('Could not create the contact.')
       }
-      const created = parseCreatedRoom(payload, name)
+      const created = parseCreatedRoom(payload, null)
       commit(current => ({
         version: 1,
         hiddenIds: current.hiddenIds.filter(id => id !== created.id),
@@ -149,6 +148,8 @@ export function createContactsStore(options: {
             serverName: created.name,
             pendingName: null,
             peer: null,
+            creatorName: created.creatorName,
+            localName: null,
             synced: false,
             prompted: true,
           },
@@ -158,32 +159,17 @@ export function createContactsStore(options: {
       return { id: created.id, code: created.code, url: created.url }
     },
     async renameContact(id, rawName) {
+      // Local only. Patching the room label would change a shared field the
+      // other person must not see as their contact title.
       const name = normalizeContactName(rawName)
-      let saved = false
-      try {
-        const response = await fetchFn(`/api/rooms/${encodeURIComponent(id)}`, contactRequestInit(options.storage, {
-          method: 'PATCH',
-          body: JSON.stringify({ name: name ?? '' }),
-        }))
-        if (response.ok) saved = true
-        else if (response.status === 400 || response.status === 422) {
-          throw new Error('That name could not be saved.')
-        }
-      } catch (error) {
-        if (error instanceof Error && error.message === 'That name could not be saved.') throw error
-      }
       commit(current => ({
         ...current,
         contacts: current.contacts.map(contact => {
-          if (contact.id !== id) return contact
-          return {
-            ...contact,
-            serverName: saved ? name : contact.serverName,
-            pendingName: saved ? null : (name ?? ''),
-          }
+          if (contact.id !== id || contact.localName === name) return contact
+          return { ...contact, localName: name }
         }),
       }))
-      return saved ? 'saved' : 'local'
+      return 'local'
     },
     removeContact(id) {
       commit(current => {
@@ -201,11 +187,10 @@ export function createContactsStore(options: {
     },
     adoptRoom(input) {
       const name = input.name ? normalizeContactName(input.name) : null
-      let needsName = false
+      const creatorName = input.creatorName ? normalizeContactName(input.creatorName) : null
       commit(current => {
         const existing = current.contacts.find(contact => contact.id === input.id)
         if (!existing) {
-          needsName = !name
           return {
             version: 1,
             hiddenIds: current.hiddenIds.filter(id => id !== input.id),
@@ -219,16 +204,19 @@ export function createContactsStore(options: {
                 serverName: name,
                 pendingName: null,
                 peer: null,
+                creatorName,
+                localName: null,
                 synced: false,
-                prompted: false,
+                prompted: true,
               },
             ],
           }
         }
         const serverName = existing.pendingName ? existing.serverName : (name ?? existing.serverName)
-        needsName = !(existing.pendingName || serverName || existing.prompted)
+        const nextCreator = creatorName ?? existing.creatorName
         const hiddenIds = current.hiddenIds.filter(id => id !== input.id)
         const unchanged = existing.serverName === serverName
+          && existing.creatorName === nextCreator
           && existing.url === (input.url || existing.url)
           && hiddenIds.length === current.hiddenIds.length
         if (unchanged) return current
@@ -236,11 +224,10 @@ export function createContactsStore(options: {
           version: 1,
           hiddenIds,
           contacts: current.contacts.map(contact => contact.id === input.id
-            ? { ...contact, url: input.url || contact.url, serverName }
+            ? { ...contact, url: input.url || contact.url, serverName, creatorName: nextCreator }
             : contact),
         }
       })
-      return { needsName }
     },
   }
 }

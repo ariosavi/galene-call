@@ -7,6 +7,7 @@ import {
   peerFromDevices,
   selectOtherParty,
   sendHeartbeat,
+  startAppHeartbeat,
   startPresence,
   type RoomDevice,
   type VisibilitySource,
@@ -123,5 +124,42 @@ describe('presence contract', () => {
     presence.stop()
     expect(HEARTBEAT_MS).toBe(25_000)
     expect(PRESENCE_POLL_MS).toBe(15_000)
+  })
+
+  it('heartbeats from the contacts list only while the tab is visible', async () => {
+    vi.useFakeTimers()
+    const calls: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input))
+      return new Response(null, { status: 204 })
+    })
+    const listeners = new Set<() => void>()
+    const visibility: VisibilitySource = {
+      visibilityState: 'hidden',
+      addEventListener(_type, listener) { listeners.add(listener) },
+      removeEventListener(_type, listener) { listeners.delete(listener) },
+    }
+    const heartbeat = startAppHeartbeat({
+      deviceId: 'self',
+      fetchImpl,
+      visibility,
+    })
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+    expect(calls).toEqual([])
+
+    visibility.visibilityState = 'visible'
+    listeners.forEach(listener => listener())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.some(url => url.endsWith('/heartbeat'))).toBe(true)
+
+    const before = calls.length
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+    expect(calls.length).toBe(before + 1)
+
+    visibility.visibilityState = 'hidden'
+    listeners.forEach(listener => listener())
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS * 2)
+    expect(calls.length).toBe(before + 1)
+    heartbeat.stop()
   })
 })

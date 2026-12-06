@@ -18,6 +18,8 @@ export type ContactPeer = {
 export type ServerContact = {
   id: string
   name: string | null
+  /** Creator's display name. Independent of `name`, which is only a label. */
+  creatorName: string | null
   url: string
   role: ContactRole
   lastActivity: string
@@ -37,6 +39,13 @@ export type StoredContact = {
    */
   pendingName: string | null
   peer: ContactPeer | null
+  /** Creator's display name from the server. Joiners use this until peer.name exists. */
+  creatorName: string | null
+  /**
+   * Nickname set on this device only. It wins over peer.name and is never sent
+   * as the shared room name, so the other person still sees a real display name.
+   */
+  localName: string | null
   /** True after the contacts list has included this call. Local-only joins stay false. */
   synced: boolean
   /** True after this device has already asked for a name. */
@@ -55,8 +64,10 @@ export type ContactView = {
   code: string
   role: ContactRole
   title: string
-  /** Room name only. Null when unset, so the title may be the peer or the link. */
+  /** Room label only. Not the contact title. Null when unset. */
   name: string | null
+  /** Explicit nickname on this device. Null when the title comes from the other person. */
+  localName: string | null
   subtitle: string | null
   /** Null when there is no 1-to-1 peer. The server sets in_call for a ringing caller; the callee stays online or offline until they accept. */
   status: PeerStatus | null
@@ -68,6 +79,7 @@ export type CreatedRoom = {
   code: string
   url: string
   name: string | null
+  creatorName: string | null
 }
 
 export type StorageLike = {
