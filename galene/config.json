@@ -1,4 +1,3 @@
 {
-  "writableGroups": true,
-  "proxyURL": "http://localhost/galene/"
+  "writableGroups": true
 }
