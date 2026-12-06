@@ -1,4 +1,4 @@
 {
   "writableGroups": true,
-  "canonicalHost": "localhost"
+  "proxyURL": "http://localhost/galene/"
 }
