@@ -76,7 +76,7 @@ Compose publishes Galene HTTP on TCP 8443 and the RTP mux on UDP 8443 (`-udp-ran
 4. One user clicks **Call**.
 5. The other receives a Web Push notification (even if the app is closed) and can **Accept** or **Reject**.
 6. On Accept, both join the Galene room and media connects.
-7. Use Mute / Camera / End Call controls during the call.
+7. Use Mute / Camera / End Call controls during the call. On a desktop keyboard, M mutes, V toggles the camera, and Escape twice ends the call (or Escape, then Enter). A single Escape does not hang up.
 8. Unanswered calls become **Missed** after 45 seconds.
 
 ## How It Works (Phase 1)
