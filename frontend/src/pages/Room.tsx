@@ -20,10 +20,60 @@ export default function Room() {
   const localStreamRef = useRef<MediaStream | null>(null)
   const scRef = useRef<any>(null)
   const callStatusRef = useRef(callStatus)
+  const ringtoneRef = useRef<AudioContext | null>(null)
+  const ringIntervalRef = useRef<number | null>(null)
 
   useEffect(() => {
     callStatusRef.current = callStatus
   }, [callStatus])
+
+  // Ringtone + vibration when incoming
+  useEffect(() => {
+    if (callStatus === 'incoming') {
+      startRingtone()
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200])
+    } else {
+      stopRingtone()
+      if (navigator.vibrate) navigator.vibrate(0)
+    }
+    return () => stopRingtone()
+  }, [callStatus])
+
+  function startRingtone() {
+    stopRingtone()
+    try {
+      const ctx = new AudioContext()
+      ringtoneRef.current = ctx
+      const playTone = () => {
+        if (!ringtoneRef.current) return
+        const osc = ringtoneRef.current.createOscillator()
+        const gain = ringtoneRef.current.createGain()
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(800, ringtoneRef.current.currentTime)
+        gain.gain.setValueAtTime(0.3, ringtoneRef.current.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.01, ringtoneRef.current.currentTime + 0.4)
+        osc.connect(gain)
+        gain.connect(ringtoneRef.current.destination)
+        osc.start()
+        osc.stop(ringtoneRef.current.currentTime + 0.4)
+      }
+      playTone()
+      ringIntervalRef.current = window.setInterval(playTone, 1200)
+    } catch (e) {
+      console.warn('Ringtone failed', e)
+    }
+  }
+
+  function stopRingtone() {
+    if (ringIntervalRef.current) {
+      clearInterval(ringIntervalRef.current)
+      ringIntervalRef.current = null
+    }
+    if (ringtoneRef.current) {
+      ringtoneRef.current.close().catch(() => {})
+      ringtoneRef.current = null
+    }
+  }
 
   useEffect(() => {
     if (!code) return
@@ -188,6 +238,7 @@ export default function Room() {
         stream.getTracks().forEach(track => {
           try {
             up.pc.addTrack(track, stream)
+            console.log('Added track', track.kind)
           } catch (err) {
             console.error('addTrack failed', err)
           }
@@ -196,9 +247,9 @@ export default function Room() {
     }
 
     sc.ondownstream = (streamObj: any) => {
-      console.log('ondownstream')
+      console.log('ondownstream received, label=', streamObj.label)
       streamObj.ondowntrack = (_track: MediaStreamTrack, remoteStream: MediaStream) => {
-        console.log('ondowntrack received')
+        console.log('ondowntrack', _track?.kind)
         if (remoteVideoRef.current && remoteStream) {
           remoteVideoRef.current.srcObject = remoteStream
         }
@@ -227,6 +278,7 @@ export default function Room() {
   }
 
   function endCall() {
+    stopRingtone()
     if (callId) fetch(`/api/calls/${callId}/cancel`, { method: 'POST' })
     localStreamRef.current?.getTracks().forEach(t => t.stop())
     scRef.current?.close()
@@ -246,12 +298,14 @@ export default function Room() {
   }, [])
 
   async function acceptIncoming() {
+    stopRingtone()
     await fetch(`/api/calls/${callId}/accept`, { method: 'POST' })
     setCallStatus('active')
     startMedia()
   }
 
   async function rejectIncoming() {
+    stopRingtone()
     await fetch(`/api/calls/${callId}/reject`, { method: 'POST' })
     setCallStatus('idle')
     setCallId('')
