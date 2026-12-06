@@ -15,9 +15,8 @@ WORKDIR /app
 
 COPY --from=builder /galene /app/galene
 COPY --from=builder /src/static /app/static
-COPY --from=builder /src/data /app/data
 
-# Create groups directory (can be overridden by volume)
+# Create required directories
 RUN mkdir -p /app/groups /app/data
 
 EXPOSE 8443
