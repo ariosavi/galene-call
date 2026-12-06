@@ -1,5 +1,13 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { useRingtone } from '../alerting/useRingtone'
+import { useVibration } from '../alerting/useVibration'
+import { CallUnavailableError, getCall, parseCreatedCallId, parseIncomingPoll, postCallAction } from '../call/callApi'
+import { deviceStorageKey } from '../call/localDevice'
+import { noticeForTerminalState, viewForCall } from '../call/callState'
+import { usePresence } from '../presence/usePresence'
+import { useClientPush } from '../push/useClientPush'
+import type { ClientMessage } from '../push/payload'
 
 declare global {
   interface Window {
@@ -8,11 +16,15 @@ declare global {
 }
 
 export default function Room() {
-  const { code } = useParams()
+  const { code, roomId: roomIdParam } = useParams()
+  const roomKey = code ?? roomIdParam ?? ''
+  const [searchParams] = useSearchParams()
+  const callFromUrl = searchParams.get('call') ?? ''
   const [room, setRoom] = useState<any>(null)
   const [deviceId, setDeviceId] = useState('')
   const [callStatus, setCallStatus] = useState<'idle' | 'calling' | 'incoming' | 'active'>('idle')
   const [callId, setCallId] = useState('')
+  const [notice, setNotice] = useState('')
   const [muted, setMuted] = useState(false)
   const [cameraOn, setCameraOn] = useState(true)
   const localVideoRef = useRef<HTMLVideoElement>(null)
@@ -20,66 +32,70 @@ export default function Room() {
   const localStreamRef = useRef<MediaStream | null>(null)
   const scRef = useRef<any>(null)
   const callStatusRef = useRef(callStatus)
-  const ringtoneRef = useRef<AudioContext | null>(null)
-  const ringIntervalRef = useRef<number | null>(null)
+  const callIdRef = useRef(callId)
+  const roomRef = useRef(room)
+  const deviceIdRef = useRef(deviceId)
+  const mediaStartedRef = useRef(false)
+  const appliedUrlCall = useRef('')
+  const startMediaRef = useRef<() => Promise<void>>(async () => {})
+  callStatusRef.current = callStatus
+  callIdRef.current = callId
+  roomRef.current = room
+  deviceIdRef.current = deviceId
 
-  useEffect(() => {
-    callStatusRef.current = callStatus
-  }, [callStatus])
+  const peer = usePresence(deviceId, room?.id ?? '', callStatus === 'active')
+  useRingtone(callStatus === 'incoming' ? 'ringtone' : callStatus === 'calling' ? 'ringback' : null)
+  useVibration(callStatus === 'incoming')
 
-  // Ringtone + vibration when incoming
-  useEffect(() => {
-    if (callStatus === 'incoming') {
-      startRingtone()
-      if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200])
-    } else {
-      stopRingtone()
-      if (navigator.vibrate) navigator.vibrate(0)
+  useClientPush(message => {
+    onPushMessage(message)
+  })
+
+  function onPushMessage(message: ClientMessage) {
+    const current = roomRef.current
+    const key = current?.id || current?.code || roomKey
+    if (message.room_id && key && message.room_id !== current?.id && message.room_id !== current?.code && message.room_id !== roomKey) {
+      return
     }
-    return () => stopRingtone()
-  }, [callStatus])
-
-  function startRingtone() {
-    stopRingtone()
-    try {
-      const ctx = new AudioContext()
-      ringtoneRef.current = ctx
-      const playTone = () => {
-        if (!ringtoneRef.current) return
-        const osc = ringtoneRef.current.createOscillator()
-        const gain = ringtoneRef.current.createGain()
-        osc.type = 'sine'
-        osc.frequency.setValueAtTime(800, ringtoneRef.current.currentTime)
-        gain.gain.setValueAtTime(0.3, ringtoneRef.current.currentTime)
-        gain.gain.exponentialRampToValueAtTime(0.01, ringtoneRef.current.currentTime + 0.4)
-        osc.connect(gain)
-        gain.connect(ringtoneRef.current.destination)
-        osc.start()
-        osc.stop(ringtoneRef.current.currentTime + 0.4)
-      }
-      playTone()
-      ringIntervalRef.current = window.setInterval(playTone, 1200)
-    } catch (e) {
-      console.warn('Ringtone failed', e)
+    if (message.type === 'incoming_call') {
+      if (message.caller.id && message.caller.id === deviceIdRef.current) return
+      setNotice('')
+      setCallId(message.call_id)
+      setCallStatus('incoming')
+      return
     }
-  }
-
-  function stopRingtone() {
-    if (ringIntervalRef.current) {
-      clearInterval(ringIntervalRef.current)
-      ringIntervalRef.current = null
+    if (message.type === 'call_accepted') {
+      if (callIdRef.current && callIdRef.current !== message.call_id) return
+      setNotice('')
+      setCallId(message.call_id)
+      setCallStatus('active')
+      void startMediaRef.current()
+      return
     }
-    if (ringtoneRef.current) {
-      ringtoneRef.current.close().catch(() => {})
-      ringtoneRef.current = null
+    if (message.type === 'call_cancelled' || message.type === 'call_missed' || message.type === 'call_unavailable') {
+      if (!callIdRef.current || (message.call_id && callIdRef.current !== message.call_id)) return
+      setCallStatus('idle')
+      setCallId('')
+      if (message.type === 'call_missed') setNotice('Missed call')
+      else if (message.type === 'call_cancelled') setNotice('Call cancelled')
+      else setNotice('Call no longer available')
     }
   }
 
   useEffect(() => {
-    if (!code) return
-    fetch(`/api/rooms/${code}`)
-      .then(r => r.json())
-      .then(setRoom)
+    if (!roomKey) return
+    fetch(`/api/rooms/${roomKey}`)
+      .then(r => {
+        if (!r.ok) throw new Error('not found')
+        return r.json()
+      })
+      .then(data => {
+        setRoom({
+          id: data.id,
+          code: data.code ?? data.id,
+          galeneGroup: data.galeneGroup ?? data.galene_group,
+        })
+      })
       .catch(() => alert('Room not found'))
     registerDevice()
 
@@ -90,7 +106,7 @@ export default function Room() {
     return () => {
       if (script.parentNode) script.parentNode.removeChild(script)
     }
-  }, [code])
+  }, [roomKey])
 
   useEffect(() => {
     if (!room?.id || !deviceId || callStatus !== 'idle') return
@@ -99,19 +115,87 @@ export default function Room() {
       try {
         const res = await fetch(`/api/rooms/${room.id}/incoming`)
         if (!res.ok) return
-        const data = await res.json()
-        if (data.callId && data.status === 'ringing') {
-          setCallId(data.callId)
+        const incoming = parseIncomingPoll(await res.json())
+        if (incoming) {
+          setCallId(incoming.callId)
           setCallStatus('incoming')
+          setNotice('')
         }
-      } catch {}
+      } catch {
+        /* polling is a fallback when push is unavailable */
+      }
     }, 2000)
     return () => clearInterval(iv)
   }, [room, deviceId, callStatus])
 
+  useEffect(() => {
+    if (!callFromUrl || !room?.id || !deviceId) return
+    if (appliedUrlCall.current === callFromUrl) return
+    let cancel = false
+    getCall(callFromUrl)
+      .then(call => {
+        if (cancel) return
+        appliedUrlCall.current = callFromUrl
+        const view = viewForCall(call, deviceId)
+        if (view.kind === 'ended') {
+          setCallStatus('idle')
+          setCallId('')
+          setNotice(view.notice)
+          return
+        }
+        setNotice('')
+        setCallId(view.callId)
+        setCallStatus(view.kind)
+        if (view.kind === 'active') void startMediaRef.current()
+      })
+      .catch(error => {
+        if (cancel) return
+        appliedUrlCall.current = callFromUrl
+        if (error instanceof CallUnavailableError) setNotice(error.message)
+      })
+    return () => {
+      cancel = true
+    }
+  }, [callFromUrl, room, deviceId])
+
+  useEffect(() => {
+    if (!callId || (callStatus !== 'calling' && callStatus !== 'incoming')) return
+    let stopped = false
+    const timer = window.setInterval(() => {
+      getCall(callId)
+        .then(call => {
+          if (stopped) return
+          if (call.state === 'accepted') {
+            if (callStatusRef.current === 'calling' || callStatusRef.current === 'incoming') {
+              setCallStatus('active')
+              void startMediaRef.current()
+            }
+            return
+          }
+          if (call.state !== 'ringing') {
+            setCallStatus('idle')
+            setCallId('')
+            setNotice(noticeForTerminalState(call.state))
+          }
+        })
+        .catch(error => {
+          if (stopped) return
+          if (error instanceof CallUnavailableError) {
+            setCallStatus('idle')
+            setCallId('')
+            setNotice(error.message)
+          }
+        })
+    }, 1500)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [callId, callStatus])
+
   const registerDevice = useCallback(async () => {
-    if (!code) return
-    const storageKey = `galene-device-${code}`
+    if (!roomKey) return
+    const storageKey = deviceStorageKey(roomKey)
     let storedId = localStorage.getItem(storageKey)
 
     try {
@@ -140,7 +224,7 @@ export default function Room() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           deviceId: storedId || undefined,
-          roomId: code,
+          roomId: roomKey,
           name: localStorage.getItem('displayName') || 'User',
           subscription: sub || null,
         }),
@@ -159,44 +243,36 @@ export default function Room() {
       }
       setDeviceId(storedId)
     }
-  }, [code])
+  }, [roomKey])
 
   async function startCall() {
     if (!deviceId || !room) {
       alert('Device not registered. Refresh the page.')
       return
     }
-    const res = await fetch('/api/calls', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: room.id, callerDeviceId: deviceId }),
-    })
-    const data = await res.json()
-    setCallId(data.callId)
-    setCallStatus('calling')
-    pollStatus(data.callId)
-  }
-
-  function pollStatus(id: string) {
-    const iv = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/calls/${id}`)
-        const data = await res.json()
-        if (data.status === 'accepted') {
-          clearInterval(iv)
-          setCallStatus('active')
-          startMedia()
-        } else if (['rejected', 'cancelled', 'missed', 'failed'].includes(data.status)) {
-          clearInterval(iv)
-          setCallStatus('idle')
-          setCallId('')
-          alert(`Call ${data.status}`)
-        }
-      } catch {}
-    }, 1500)
+    setNotice('')
+    try {
+      const res = await fetch('/api/calls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: room.id, callerDeviceId: deviceId }),
+      })
+      if (!res.ok) {
+        setNotice('Could not start the call')
+        return
+      }
+      setCallId(parseCreatedCallId(await res.json()))
+      setCallStatus('calling')
+    } catch {
+      setNotice('Could not start the call')
+    }
   }
 
   async function startMedia() {
+    // One connection per call. The ?call= loader and the status poll can both
+    // observe "accepted"; without this they would each call connectToGalene.
+    if (mediaStartedRef.current) return
+    mediaStartedRef.current = true
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
@@ -206,10 +282,12 @@ export default function Room() {
       if (localVideoRef.current) localVideoRef.current.srcObject = stream
       await connectToGalene(stream)
     } catch (e) {
+      mediaStartedRef.current = false
       console.error(e)
       alert('Could not access camera/microphone')
     }
   }
+  startMediaRef.current = startMedia
 
   async function connectToGalene(stream: MediaStream) {
     if (!window.ServerConnection || !room) {
@@ -278,46 +356,77 @@ export default function Room() {
   }
 
   function endCall() {
-    stopRingtone()
-    if (callId) fetch(`/api/calls/${callId}/cancel`, { method: 'POST' })
+    const id = callId
+    const status = callStatus
+    mediaStartedRef.current = false
     localStreamRef.current?.getTracks().forEach(t => t.stop())
     scRef.current?.close()
     setCallStatus('idle')
     setCallId('')
+    if (id && (status === 'calling' || status === 'active')) {
+      postCallAction(id, 'cancel').catch(error => {
+        if (error instanceof CallUnavailableError) {
+          setNotice(error.message)
+          return
+        }
+        console.warn('cancel failed', error)
+      })
+    }
   }
 
-  useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if (e.data?.type === 'incoming-call') {
-        setCallId(e.data.callId)
-        setCallStatus('incoming')
-      }
-    }
-    navigator.serviceWorker?.addEventListener('message', handler)
-    return () => navigator.serviceWorker?.removeEventListener('message', handler)
-  }, [])
-
   async function acceptIncoming() {
-    stopRingtone()
-    await fetch(`/api/calls/${callId}/accept`, { method: 'POST' })
-    setCallStatus('active')
-    startMedia()
+    const id = callId
+    if (!id) return
+    try {
+      await postCallAction(id, 'accept')
+      setNotice('')
+      setCallStatus('active')
+      await startMedia()
+    } catch (error) {
+      if (error instanceof CallUnavailableError) {
+        setCallStatus('idle')
+        setCallId('')
+        setNotice(error.message)
+        return
+      }
+      setNotice('Could not accept the call')
+    }
   }
 
   async function rejectIncoming() {
-    stopRingtone()
-    await fetch(`/api/calls/${callId}/reject`, { method: 'POST' })
+    const id = callId
+    if (!id) return
+    let unavailable: string | null = null
+    try {
+      await postCallAction(id, 'reject')
+    } catch (error) {
+      if (error instanceof CallUnavailableError) {
+        unavailable = error.message
+      } else {
+        setNotice('Could not decline the call')
+        return
+      }
+    }
     setCallStatus('idle')
     setCallId('')
+    setNotice(unavailable ?? '')
   }
 
   if (!room) return <div className="container">Loading room...</div>
 
+  const shareCode = room.code || roomKey
+
   return (
-    <div className="container">
-      <h1>Room {code}</h1>
-      <p>Share this link: <strong>{window.location.origin}/c/{code}</strong></p>
-      <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Device: {deviceId || 'registering...'}</p>
+    <div className="container" data-call-status={callStatus} data-call-id={callId}>
+      <h1>Room {shareCode}</h1>
+      <p>Share this link: <strong>{window.location.origin}/c/{shareCode}</strong></p>
+      <p style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+        Device: {deviceId || 'registering...'}
+        <span className="peer-status" role="status" data-presence={peer.status} data-peer-name={peer.name}>
+          {peer.status === 'unknown' ? '' : ` · ${peer.name ? `${peer.name} ` : ''}${peer.label}`}
+        </span>
+      </p>
+      {notice && <p className="call-notice" role="status" data-call-notice={notice}>{notice}</p>}
 
       {callStatus === 'idle' && (
         <button onClick={startCall} disabled={!deviceId} style={{ fontSize: '1.3rem', padding: '1rem 2.5rem', marginTop: '1rem' }}>
@@ -328,7 +437,7 @@ export default function Room() {
       {callStatus === 'calling' && (
         <div>
           <p className="status-text calling">Calling…</p>
-          <button className="danger" onClick={endCall}>Cancel</button>
+          <button className="danger" data-action="cancel" onClick={endCall}>Cancel</button>
         </div>
       )}
 
@@ -336,8 +445,8 @@ export default function Room() {
         <div>
           <p className="status-text incoming">Incoming Call</p>
           <div className="controls">
-            <button className="success" onClick={acceptIncoming}>Accept</button>
-            <button className="danger" onClick={rejectIncoming}>Reject</button>
+            <button className="success" data-action="accept" onClick={acceptIncoming}>Accept</button>
+            <button className="danger" data-action="decline" onClick={rejectIncoming}>Reject</button>
           </div>
         </div>
       )}
@@ -357,7 +466,7 @@ export default function Room() {
           <div className="controls">
             <button className="secondary" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
             <button className="secondary" onClick={toggleCamera}>{cameraOn ? 'Camera Off' : 'Camera On'}</button>
-            <button className="danger" onClick={endCall}>End Call</button>
+            <button className="danger" data-action="hangup" onClick={endCall}>End Call</button>
           </div>
         </div>
       )}
